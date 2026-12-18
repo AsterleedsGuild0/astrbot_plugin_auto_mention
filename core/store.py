@@ -61,11 +61,13 @@ def next_run(task, now=None):
     return ""
 
 
-def task_by(scope, key, value):
+def task_by(scope, key, value, prefix=None):
     for task in scope["tasks"].values():
         if task[key] == value:
             return task
-    raise ValueError("任务不存在，请查看 /来人 列表")
+    raise ValueError(
+        "任务不存在" if prefix is None else f"任务不存在，请查看 {prefix}来人 列表"
+    )
 
 
 def check_version(task, data):
@@ -153,6 +155,7 @@ def change(group, bot, data, members, prefixes, actor, admin, image=None):
             "同名任务已存在",
         )
         ids = data["ids"]
+        unchanged = ids == task["ids"]
         require(
             isinstance(ids, list)
             and all(
@@ -160,7 +163,7 @@ def change(group, bot, data, members, prefixes, actor, admin, image=None):
                 and i.isascii()
                 and i.isdigit()
                 and i != bot
-                and i in members
+                and (unchanged or i in members)
                 for i in ids
             ),
             "包含非群成员、全体或 Bot 自身",

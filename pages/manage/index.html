@@ -9,7 +9,10 @@
   <body>
     <main>
       <header>
-        <h1><span>@</span> 自动艾特助手</h1>
+        <h1>
+          <img src="logo.png" alt="" width="48" height="48" /> 自动艾特助手
+          <small>v0.1.0</small>
+        </h1>
         <dl>
           <div>
             <dt>任务</dt>
@@ -39,7 +42,7 @@
       <p id="state"></p>
       <section id="page" role="tabpanel"></section>
     </main>
-    <dialog id="editor">
+    <dialog id="editor" aria-labelledby="title">
       <form id="form">
         <h2 id="title"></h2>
         <div id="fields"></div>
@@ -50,7 +53,7 @@
         </footer>
       </form>
     </dialog>
-    <dialog id="question">
+    <dialog id="question" aria-labelledby="prompt" aria-describedby="detail">
       <h2 id="prompt"></h2>
       <p id="detail"></p>
       <footer>

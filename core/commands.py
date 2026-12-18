@@ -1,6 +1,7 @@
 import asyncio
 import re
 import time
+import unicodedata
 
 from . import cards
 from .store import next_run, require, task_by
@@ -30,7 +31,7 @@ def parse(parts, prefixes):
         and text.endswith("来人")
         and all(p["type"] == "text" for p in parts)
     ):
-        return "summon", text[:-2]
+        return "summon", unicodedata.normalize("NFC", text[:-2])
 
 
 def status(t, enabled):
@@ -41,7 +42,7 @@ def status(t, enabled):
     return "下次 " + next_run(t) + " 北京时间" if enabled else "已暂停"
 
 
-def listing(scope, enabled, actor, mine, page):
+def listing(scope, enabled, actor, mine, page, prefix):
     rows = sorted(
         (t for t in scope["tasks"].values() if not mine or actor in t["ids"]),
         key=lambda t: t["name"],
@@ -60,7 +61,7 @@ def listing(scope, enabled, actor, mine, page):
     ]
     lines.append(f"第 {page}/{total} 页 · 共 {len(rows)} 项")
     if mine:
-        lines.append("退出：/来人 退出 任务名")
+        lines.append(f"退出：{prefix}来人 退出 任务名")
     return "\n".join(lines)
 
 
@@ -69,6 +70,7 @@ async def command(service, bot, g, actor, admin, text, parts, prefixes):
     scope = group["bots"][bot]
     theme = scope["settings"]["theme"]
     args = text.split()
+    prefix = prefixes[0]
     cmd = args[0]
     require(admin or cmd in READ or cmd == "退出", "仅群主、群管理员或超级管理员可操作")
     allowed = {"text"}
@@ -102,6 +104,7 @@ async def command(service, bot, g, actor, admin, text, parts, prefixes):
                 actor,
                 cmd == "我的",
                 args[1] if len(args) > 1 else "1",
+                prefix,
             ),
         )
     if cmd == "状态":
@@ -116,12 +119,12 @@ async def command(service, bot, g, actor, admin, text, parts, prefixes):
     if cmd in ("停用", "启用"):
         require(len(args) == 1, "群级开关不接受任务名")
     else:
-        require(len(args) >= 2, "请提供任务名，发送 /来人 帮助 查看用法")
-        name = args[1]
+        require(len(args) >= 2, f"请提供任务名，发送 {prefix}来人 帮助 查看用法")
+        name = unicodedata.normalize("NFC", args[1])
         if cmd == "新建":
             data.update(name=name, ids=[])
         else:
-            t = task_by(scope, "name", name)
+            t = task_by(scope, "name", name, prefix)
             data.update(
                 id=t["id"], version=t["version"], name=name, ids=t["ids"].copy()
             )
@@ -145,7 +148,9 @@ async def command(service, bot, g, actor, admin, text, parts, prefixes):
         elif cmd == "定时":
             from .store import DAYS
 
-            require(len(args) == 4, "示例：/来人 定时 开黑 周一,周五 20:00,21:30")
+            require(
+                len(args) == 4, f"示例：{prefix}来人 定时 开黑 周一,周五 20:00,21:30"
+            )
             data.update(
                 days=DAYS if args[2] == "每天" else re.split("[,，]", args[2]),
                 times=re.split("[,，]", args[3]),
@@ -161,11 +166,25 @@ async def command(service, bot, g, actor, admin, text, parts, prefixes):
                         "预览",
                         photo,
                     )
-                members = await service.platform.members(bot, g)
-                names = "、".join(members.get(i, "待核验") for i in t["ids"])
+                try:
+                    members = await service.platform.members(bot, g)
+                    names = "、".join(members.get(i, "待核验") for i in t["ids"])
+                except ValueError:
+                    names = "成员昵称暂不可用"
+                when = "每天" if len(t["days"]) == 7 else "、".join(t["days"])
+                plan = (
+                    f"{when} {' / '.join(t['times'])}（北京时间）"
+                    if t["times"]
+                    else "未设置计划"
+                )
+                state = status(t, group["enabled"])
+                if t["active"] and not group["enabled"]:
+                    state = "计划已开启，群已停用"
+                elif not t["ids"]:
+                    state += " · 定时关闭"
                 return await card(
                     name,
-                    f"{t['text']}\n{names}\n{status(t, group['enabled'])}",
+                    f"{t['text']}\n名单 {len(t['ids'])} 人 · {names}\n{plan}\n{state}",
                     "任务详情",
                     photo,
                 )
@@ -192,6 +211,6 @@ async def command(service, bot, g, actor, admin, text, parts, prefixes):
                     "确认已失效，请重新发起删除",
                 )
             elif cmd not in OPERATIONS:
-                raise ValueError("未知操作，请查看 /来人 帮助")
+                raise ValueError(f"未知操作，请查看 {prefix}来人 帮助")
     result = await service.edit(bot, g, actor, "群命令", data, admin, prefixes, image)
     return await card("操作成功", result + ("\n动图已取首帧" if animated else ""))

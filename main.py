@@ -92,8 +92,17 @@ class AutoMention(Star):
             return error_response("请先登录管理端", status_code=401)
         try:
             data = await request.json(default={})
+            route = (
+                self.platform.routes.get(data.get("bot"))
+                if isinstance(data, dict)
+                else None
+            )
+            require_scope = route and str(data.get("g", "")).isdecimal()
+            session = f"{route}:GroupMessage:{data['g']}" if require_scope else None
             return json_response(
-                await panel(self.service, request.username, data, self.prefixes())
+                await panel(
+                    self.service, request.username, data, self.prefixes(session)
+                )
             )
         except ValueError as exc:
             return error_response(str(exc))
@@ -146,6 +155,10 @@ class AutoMention(Star):
                     "owner",
                     "admin",
                 )
+                if text.split()[0] == "确认删除" and not event.is_admin():
+                    admin = admin and await self.platform.manager(bot, g, uid)
+                    if not admin:
+                        self.service.pending.pop((bot, g, uid, text.split()[-1]), None)
                 result = await command(
                     self.service, bot, g, uid, admin, text, parts, prefixes
                 )

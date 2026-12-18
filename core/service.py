@@ -133,7 +133,11 @@ class Service:
     ):
         op = data["op"]
         require(admin or op == "exit", "无管理权限")
-        members = await self.platform.members(bot, g) if op == "save" else {}
+        members = {}
+        if op == "save":
+            current = self.store.get(g)["bots"][bot]["tasks"].get(data.get("id"))
+            if not current or current["ids"] != data["ids"]:
+                members = await self.platform.members(bot, g)
         async with self.locks[g]:
             require(self.platform.available(bot, g), "Bot 离线或群已失效")
             group = self.store.get(g)

@@ -146,6 +146,23 @@ class Platform:
             for x in rows
         }
 
+    async def manager(self, bot, g, actor):
+        require(self.available(bot, g), "Bot 离线")
+        info = await call(
+            self.clients[bot],
+            bot,
+            "get_group_member_info",
+            group_id=int(g),
+            user_id=int(actor),
+            no_cache=True,
+        )
+        return (
+            isinstance(info, dict)
+            and str(info.get("user_id")) == actor
+            and str(info.get("group_id")) == g
+            and info.get("role") in ("admin", "owner")
+        )
+
     async def confirmed_missing(self, bot, g, ids):
         if bot in self.unknown or not self.available(bot, g):
             return set()

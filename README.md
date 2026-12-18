@@ -7,7 +7,7 @@ AstrBot 群聊召集插件。管理员为游戏或活动维护一份名单，群
 ## 使用前
 
 - 将仓库置于 AstrBot 的 `data/plugins/astrbot_plugin_auto_mention`，在宿主环境安装 `requirements.txt` 依赖，加载插件。首次联调请使用获授权的测试群。
-- 卡片需要中文字体。支持系统微软雅黑、黑体、Noto Sans CJK、文泉驿正黑及苹方，也可将环境变量 `AUTOMENTION_FONT` 指向可读的中文字体文件后重启。缺少字体时群消息降级为文字。
+- 卡片内置 Noto Sans SC。可用环境变量 `AUTOMENTION_FONT` 指定其他字体文件后重启，在「设置」查看字体状态。所有字体不可用时群消息降级为文字。
 - 在 AstrBot 插件页打开「自动艾特助手」，选择 Bot 和群，在「设置」指定响应账号。共享反向连接无法证明只有一个候选，即使当前只在线一个账号也需首次确认。掉线不会转交；确认退群后保留任务，重新入群须重新接管并开启定时。
 - 群目录每 5 分钟刷新，连接变化及面板刷新会提前核验。退群事件会清理名单；离线遗漏时，只有两次完整成员快照均确认缺席才会清理。名单、配图和计划保存在该插件数据目录的 `mentions.sqlite3`，请限制访问并在升级前备份。
 - 群里发送 `/来人 帮助` 查看命令。示例中的 `/` 使用宿主配置的唤醒前缀；直接喊人不需要前缀。
@@ -35,4 +35,4 @@ AstrBot 群聊召集插件。管理员为游戏或活动维护一份名单，群
 
 ## 许可
 
-[MIT](LICENSE)
+插件代码使用 [MIT](LICENSE)。内置 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 原始可变字体单独遵循 [SIL Open Font License 1.1](assets/OFL.txt)，分发时请保留字体许可。

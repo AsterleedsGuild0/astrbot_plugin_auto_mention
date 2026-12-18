@@ -69,6 +69,8 @@ async def panel(service, user, data, prefixes):
         return {
             "tasks": tasks,
             "members": members,
+            "font": cards.font_status(),
+            "unknown": bot in getattr(platform, "unknown", ()),
             "live": live,
             "settings": scope["settings"],
             "owner": owner,

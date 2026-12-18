@@ -1,7 +1,7 @@
+import { days, conflicts } from "./planner.js";
 const bridge = window.AstrBotPluginPage;
 const $ = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll("[role=tab]")];
-const days = [..."一二三四五六日"].map((d) => "周" + d);
 const esc = (s) =>
   String(s ?? "").replace(
     /[&<>"']/g,
@@ -106,22 +106,36 @@ async function load(directory = false, message = "") {
         .map((t) => t.next)
         .filter(Boolean)
         .sort((a, b) => future(a) - future(b))[0] || "—";
-    const state = [];
-    if (!view.live)
-      state.push(current().state === "正常" ? "连接不可用" : current().state);
+    const state = [
+      view.unknown
+        ? "目录状态未知"
+        : view.live
+          ? "Bot 在线"
+          : current().state === "正常"
+            ? "连接不可用"
+            : current().state,
+    ];
+    if (owned()) state.push("本账号响应");
     if (!owned())
       state.push(
         view.owner
           ? `非响应 Bot · 当前由 ${view.owner} 接管`
           : "请在设置中指定响应 Bot",
       );
-    if (!view.enabled) state.push("群已停用");
+    state.push(view.enabled ? "群召集已启用" : "群已停用");
     if (!view.members) state.push("无法加载成员，名单编辑已禁用");
+    $("state").classList.toggle(
+      "ready",
+      view.live && owned() && view.enabled && !view.unknown,
+    );
     $("state").textContent = state.join(" · ");
     note(message);
     render();
   } catch (e) {
-    if (token === serial) problem(e);
+    if (token === serial) {
+      problem(e);
+      $("state").textContent = "加载失败，请刷新重试";
+    }
   }
 }
 function future(label) {
@@ -187,7 +201,7 @@ function list() {
         const status = t.active ? "定时开启" : "定时关闭";
         const tools =
           tab === 0
-            ? btn("edit", "编辑", !view.members) +
+            ? btn("edit", "编辑", !view.live) +
               btn("delete", "删除", !view.live, "danger")
             : btn("plan", "编辑计划", !view.live) +
               btn(
@@ -195,9 +209,18 @@ function list() {
                 t.active ? "关闭" : "开启",
                 !view.live || !owned() || !t.ids.length || !t.times.length,
               );
-        return `<article data-id="${t.id}">${t.photo && tab === 0 ? '<img alt="任务配图" class="thumb">' : ""}<div class="grow"><h3>${esc(t.name)}来人</h3><small>${t.ids.length ? t.ids.length + " 人" : "暂无成员"} · <span class="${t.active ? "on" : ""}">${status}</span>${t.next ? " · 下次 " + t.next : ""}</small>${tab ? `<div>${plan}</div>` : ""}</div><div class="actions">${tools}</div></article>`;
+        return `<article data-id="${esc(t.id)}">${t.photo && tab === 0 ? '<img alt="任务配图" class="thumb">' : `<span class="monogram" aria-hidden="true">${esc([...t.name][0])}</span>`}<div class="grow"><h3>${esc(t.name)}来人</h3><small>${t.ids.length ? t.ids.length + " 人" : "暂无成员"} · <span class="tag ${t.active ? "on" : ""}">${status}</span>${t.next ? " · 下次 " + esc(t.next) : ""}</small>${tab ? `<div>${esc(plan)}</div>` : t.text ? `<div class="caption">${esc(t.text)}</div>` : ""}</div><div class="actions">${tools}</div></article>`;
       })
-      .join("") || '<div class="empty">暂无匹配的任务</div>';
+      .join("") ||
+    `<div class="empty">${view.tasks.length ? "没有匹配的任务" : tab ? "请先在任务页新建任务" : "本群暂无任务"}</div>`;
+  if (tab === 1) {
+    const warnings = conflicts(view.tasks, view.settings);
+    if (warnings.length)
+      $("list").insertAdjacentHTML(
+        "afterbegin",
+        `<details><summary>预计排队或跳过 · ${warnings.length} 项</summary>${warnings.map(esc).join("<br>")}</details>`,
+      );
+  }
   for (const img of $("list").querySelectorAll("img"))
     send({ op: "photo", id: img.parentNode.dataset.id, small: true })
       .then((x) => {
@@ -214,7 +237,9 @@ function settings() {
     `<label>${title}<input type="number" id="${id}" min="${min}" required value="${s[id]}"></label>`;
   $("page").innerHTML =
     `<article><div><h3>响应 Bot：${esc(view.owner || "未指定")}</h3>${view.enabled ? "群召集已启用" : "群召集已停用"}</div>${owned() ? btn(view.enabled ? "pause" : "resume", view.enabled ? "停用本群" : "启用本群", !view.live) : btn("owner", "由此 Bot 接管", !view.live)}</article>
-  <form class="box" id="settings"><div class="grid">${number("limit", "单任务人数上限")}${number("cooldown", "同任务冷却（秒）")}${number("gap", "群发送间隔（秒）")}${number("user", "发起人冷却（秒，0 关闭）", 0)}<label>卡片主题<select id="theme"><option value="light">浅色</option><option value="dark">深色</option></select></label></div><div id="over" role="alert" class="danger"></div><div><button class="primary" id="apply"${disabled(!view.live)}>保存设置</button></div></form>`;
+  <form class="box" id="settings"><h3>召集规则</h3><div class="grid">${number("limit", "单任务人数上限")}<div class="limits">每天最多 12 个时刻 · 文案 200 字<br>单张配图 5 MiB · 日志保留 30 天</div></div>
+  <h3>防刷屏</h3><div class="grid">${number("cooldown", "同任务冷却（秒）")}${number("gap", "群发送间隔（秒）")}${number("user", "发起人冷却（秒，0 关闭）", 0)}</div><small>查询间隔：每人每群 3 秒</small><div id="warnings"></div>
+  <h3>卡片展示</h3><div class="grid"><label>卡片主题<select id="theme"><option value="light">浅色</option><option value="dark">深色</option></select></label><div class="limits">中文字体：${esc(view.font)}</div></div><div id="over" role="alert" class="danger"></div><div><button class="primary" id="apply"${disabled(!view.live)}>保存设置</button></div></form>`;
   $("theme").value = s.theme;
   $("settings").oninput = () => {
     dirty = true;
@@ -226,6 +251,10 @@ function settings() {
         over.map((t) => `${t.name}（${t.ids.length} 人）`).join("、")
       : "";
     $("apply").disabled = !view.live || !!over.length;
+    $("warnings").textContent = conflicts(view.tasks, {
+      cooldown: Number($("cooldown").value),
+      gap: Number($("gap").value),
+    }).join("\n");
   };
   $("settings").onsubmit = (e) => {
     e.preventDefault();
@@ -289,7 +318,7 @@ function filterLogs() {
       )
       .map(
         (r) =>
-          `<article><div class="grow"><b>${esc(r.task)} ${esc(actions[r.action] || r.action)}</b><div class="muted">${new Date(r.ts * 1000).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })} · ${esc(r.source)} · ${esc(r.actor)}</div></div><div>${esc(r.result)} · ${r.count} 人</div></article>`,
+          `<article><div class="grow"><b>${esc(r.task)} ${esc(actions[r.action] || r.action)}</b><div class="muted">${new Date(r.ts * 1000).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })} · ${esc(r.source)} · ${esc(r.actor)}</div></div><div class="tag ${/未知|提交中/.test(r.result) ? "pending" : /拒绝|失败|异常/.test(r.result) || r.action === "操作失败" ? "danger" : /成功|受理|已清理/.test(r.result) ? "on" : "skipped"}">${esc(r.result)}${r.action === "召集" ? " · " + r.count + " 人" : ""}</div></article>`,
       )
       .join("") || "<p>当前记录中暂无匹配结果</p>";
 }
@@ -332,7 +361,7 @@ function edit(t) {
   let image,
     generation = 0;
   const ids = new Set(t?.ids || []);
-  const members = new Map(Object.entries(view.members));
+  const members = new Map(Object.entries(view.members || {}));
   members.delete(scope.bot);
   for (const id of ids) if (!members.has(id)) members.set(id, "待核验");
   const payload = (op) => ({
@@ -346,7 +375,7 @@ function edit(t) {
   open(
     t ? "编辑任务" : "新建任务",
     `<label>任务名称<input id="name" required maxlength="20" value="${esc(t?.name)}"></label>
-  <label>群成员 <span id="selected"></span><input id="find" type="search" placeholder="搜索群昵称或 QQ 号"></label><div id="members">${[
+  <label>群成员 <span id="selected"></span><input id="find" type="search" placeholder="搜索群昵称或 QQ 号"${disabled(!view.members)}></label><div id="chips"></div><div id="members"${view.members ? "" : " hidden"}>${[
     ...members,
   ]
     .sort(([a], [b]) => Number(ids.has(b)) - Number(ids.has(a)))
@@ -356,13 +385,37 @@ function edit(t) {
     )
     .join("")}</div>
   <label>文案<textarea id="text" maxlength="200" rows="3">${esc(t?.text)}</textarea></label>
-  <label>配图 · 最大 5 MiB，动图取首帧<input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><div class="actions">${btn("clear", "移除配图")}${btn("preview", "预览卡片")}</div><img id="preview" hidden alt="卡片预览">`,
+  <label>配图 · 最大 5 MiB，动图取首帧<input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><img id="sourceImage" class="thumb" hidden alt="当前配图"><div class="actions">${btn("clear", "移除配图")}${btn("preview", "预览卡片")}</div><img id="preview" hidden alt="卡片预览">`,
     () => mutate(payload("save")),
   );
   const update = () => {
     $("selected").textContent = `${ids.size} / ${view.settings.limit} 人`;
+    $("chips").innerHTML =
+      [...ids]
+        .map(
+          (id) =>
+            `<button type="button" data-uid="${esc(id)}"${disabled(!view.members)}>${esc(members.get(id))} (${esc(id)})${view.members ? " ×" : ""}</button>`,
+        )
+        .join("") +
+      (view.members
+        ? ""
+        : "<small>无法核验成员，仅可修改名称、文案与配图。</small>");
   };
   update();
+  $("chips").onclick = (e) => {
+    const uid = e.target.dataset.uid;
+    if (!uid) return;
+    ids.delete(uid);
+    for (const box of $("members").querySelectorAll("input"))
+      if (box.value === uid) box.checked = false;
+    dirty = true;
+    $("preview").hidden = true;
+    update();
+  };
+  $("fields").oninput = () => {
+    $("preview").hidden = true;
+    $("error").textContent = "";
+  };
   $("find").oninput = (e) => {
     e.stopPropagation();
     for (const row of $("members").children)
@@ -373,11 +426,11 @@ function edit(t) {
     else ids.delete(target.value);
     update();
   };
-  const img = $("preview");
-  const display = (src, ver) => {
+  const img = $("sourceImage");
+  const display = (src, ver, target = img) => {
     if (img.isConnected && ver === generation) {
-      img.src = src;
-      img.hidden = false;
+      target.src = src;
+      target.hidden = false;
     }
   };
   if (t?.photo)
@@ -406,8 +459,13 @@ function edit(t) {
         display(reader.result, version);
       }
     };
+    reader.onerror = () => {
+      if (img.isConnected && version === generation)
+        $("error").textContent = "文件读取失败，请重新选择。";
+    };
     reader.onloadend = () => {
-      if (img.isConnected) $("submit").disabled = false;
+      if (img.isConnected && version === generation)
+        $("submit").disabled = false;
     };
     reader.readAsDataURL(file);
   };
@@ -415,6 +473,8 @@ function edit(t) {
     const action = e.target.dataset.action;
     if (action === "clear") {
       generation++;
+      $("submit").disabled = false;
+      $("preview").hidden = true;
       image = "";
       dirty = true;
       $("file").value = "";
@@ -425,7 +485,7 @@ function edit(t) {
       lock(true);
       try {
         const x = await send(payload("preview"));
-        display("data:image/jpeg;base64," + x.image, version);
+        display("data:image/jpeg;base64," + x.image, version, $("preview"));
         $("error").textContent = x.animated ? "动图已取首帧" : "";
       } catch (err) {
         $("error").textContent = err.message;
@@ -449,30 +509,9 @@ function plan(t) {
   );
   $("fields").onclick = null;
   function warn() {
-    const seconds = (s) =>
-      Number(s.slice(0, 2)) * 3600 + Number(s.slice(3)) * 60;
-    const sorted = times()
-      .map(seconds)
-      .sort((a, b) => a - b);
-    const near = sorted.some(
-      (v, i) => i && v - sorted[i - 1] < view.settings.cooldown,
-    );
-    const others = view.tasks.filter(
-      (x) =>
-        x.id !== t.id &&
-        x.active &&
-        x.days.some((d) => selected().includes(d)) &&
-        x.times.some((v) =>
-          sorted.some((s) => Math.abs(s - seconds(v)) < view.settings.gap),
-        ),
-    );
-    $("conflict").textContent =
-      (near ? "相邻时刻可能因冷却跳过。" : "") +
-      (others.length
-        ? "将与 " +
-          others.map((x) => x.name).join("、") +
-          " 按时间、同刻按任务 ID 排队。"
-        : "");
+    const candidate = { ...t, active: true, days: selected(), times: times() };
+    const rows = view.tasks.map((x) => (x.id === t.id ? candidate : x));
+    $("conflict").textContent = conflicts(rows, view.settings, t.id).join("\n");
   }
   $("fields").oninput = warn;
   warn();
@@ -492,6 +531,18 @@ $("page").onclick = async (e) => {
   if (action === "more") return more();
   if (action === "edit" || action === "new") return edit(t);
   if (action === "plan") return plan(t);
+  if (action === "on") {
+    const warnings = conflicts(
+      view.tasks.map((x) => (x === t ? { ...x, active: true } : x)),
+      view.settings,
+      t.id,
+    );
+    if (
+      warnings.length &&
+      !(await question("开启后预计排队或跳过", warnings.join("\n"), "仍然开启"))
+    )
+      return;
+  }
   if (!(await discard())) return;
   if (
     action === "delete" &&

@@ -1,6 +1,7 @@
 import base64
 import io
 import os
+import threading
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -79,6 +80,7 @@ def thumbnail(raw):
 def font_path():
     for path in (
         os.getenv("AUTOMENTION_FONT"),
+        Path(__file__).resolve().parents[1] / "assets" / "NotoSansSC.ttf",
         "C:/Windows/Fonts/msyh.ttc",
         "C:/Windows/Fonts/simhei.ttf",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -86,8 +88,40 @@ def font_path():
         "/System/Library/Fonts/PingFang.ttc",
     ):
         if path and Path(path).is_file():
-            return path
+            try:
+                ImageFont.truetype(str(path), 22)
+            except OSError:
+                continue
+            return str(path)
     raise OSError("未安装中文字体")
+
+
+def font_status():
+    try:
+        return (
+            "内置 Noto Sans SC"
+            if Path(font_path()).name == "NotoSansSC.ttf"
+            else "系统或指定字体"
+        )
+    except OSError:
+        return "字体不可用，将以文字回复"
+
+
+_fonts = threading.local()
+
+
+def _typefaces():
+    path = font_path()
+    if getattr(_fonts, "path", None) != path:
+        fonts = []
+        for size, weight in ((42, 700), (28, 450), (22, 600)):
+            font = ImageFont.truetype(path, size)
+            if Path(path).name == "NotoSansSC.ttf":
+                font.set_variation_by_axes([weight])
+            fonts.append(font)
+        _fonts.faces = fonts
+        _fonts.path = path
+    return _fonts.faces
 
 
 def render(title, body, badge, theme="light", photo=None):
@@ -97,14 +131,19 @@ def render(title, body, badge, theme="light", photo=None):
         if dark
         else ("#e5eff8", "#ffffff", "#16304a", "#097c77")
     )
-    head, normal, small = [ImageFont.truetype(font_path(), n) for n in (42, 28, 22)]
+    head, normal, small = _typefaces()
     image = None
     if photo:
-        image = Image.open(io.BytesIO(photo)).convert("RGBA")
-        image.thumbnail((708, 600), Image.Resampling.LANCZOS)
+        try:
+            image = Image.open(io.BytesIO(photo)).convert("RGBA")
+            image.thumbnail((708, 600), Image.Resampling.LANCZOS)
+        except (OSError, ValueError):
+            image = None
     lines = []
     for paragraph, font, height in [(title, head, 60), (body, normal, 43)]:
         for text in paragraph.splitlines():
+            if not text.strip():
+                continue
             line, width = "", 0
             for char in text:
                 w = font.getlength(char)
