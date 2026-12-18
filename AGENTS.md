@@ -1,6 +1,6 @@
 # AutoMention 开发约定
 
-- 先读 [README](README.md) 和 [设计方案](docs/PRD.md)。产品方案已确认，尚未获开发授权。只维护文档，不创建插件骨架、安装依赖、构建或部署。设计确认不等于开发、提交或部署授权。
+- 先读 [README](README.md) 和 [设计方案](docs/PRD.md)。当前已进入开发阶段。开发授权不等于提交、推送或部署授权。
 - PRD 是产品行为依据。发现规则冲突先沟通，不自行改变已确认的决策。
 - 产品名 AutoMention，中文名自动艾特助手，仓库名 `astrbot_plugin_auto_mention`。面向用户使用中文，示例使用虚构数据。
 - 参考 `astrbot_plugin_star_resonance_supercore_daily` 的宿主集成和交互模式；本仓库为 MIT，不直接移植参考项目的 AGPL 源码或未核实授权的资源。
