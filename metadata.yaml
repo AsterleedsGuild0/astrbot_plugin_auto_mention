@@ -1,5 +1,8 @@
 name: astrbot_plugin_auto_mention
 display_name: 自动艾特助手
+views:
+  - name: manage
+    title: 自动艾特助手
 short_desc: 发送「开黑来人」召集 QQ 群友，支持任务配图与定时提醒。
 desc: AutoMention 按 Bot 和群维护召集名单，支持群命令、自助退出、召集卡片和内嵌管理页。
 version: v0.1.0
