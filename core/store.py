@@ -92,6 +92,7 @@ def change(group, bot, data, members, prefixes, actor, admin, image=None):
                         toggle(item, False)
                         item["version"] += 1
             group["owner"] = bot
+            scope["lost"] = False
         return "已指定响应 Bot"
     if op == "settings":
         require(group["revision"] == data.get("revision"), "群设置已变化，请刷新")
@@ -203,7 +204,11 @@ def change(group, bot, data, members, prefixes, actor, admin, image=None):
 
 
 def toggle(task, active):
-    task.update(active=active, since=int(time.time() // 60))
+    task.update(
+        active=active,
+        since=int(time.time() // 60),
+        plan_version=task.get("plan_version", 0) + 1,
+    )
 
 
 def remove_member(task, uid):
@@ -267,7 +272,12 @@ class Store:
                     elif group["bots"][bot]["name"] != name:
                         group["bots"][bot]["name"] = name
                         changed = True
-                if complete and not group["owner"] and len(group["bots"]) == 1:
+                if (
+                    complete
+                    and not group["owner"]
+                    and len(group["bots"]) == 1
+                    and not group["bots"][next(iter(names))].get("lost")
+                ):
                     group["owner"] = next(iter(names))
                     changed = True
                 if changed:

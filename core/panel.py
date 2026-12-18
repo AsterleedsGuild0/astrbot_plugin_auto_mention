@@ -9,13 +9,16 @@ async def panel(service, user, data, prefixes):
     require(user, "请先登录 AstrBot 管理端")
     op = data["op"]
     platform, store = service.platform, service.store
-    await platform.refresh(force=op == "directory")
+    if await platform.refresh(force=op == "directory"):
+        service.start_reconcile()
     if op == "directory":
         rows = []
         for g, group in store.groups().items():
             for bot, scope in group["bots"].items():
                 state = (
-                    "正常"
+                    "状态未知"
+                    if bot in getattr(platform, "unknown", ())
+                    else "正常"
                     if platform.available(bot, g)
                     else ("群已失效" if bot in platform.groups else "Bot 离线")
                 )

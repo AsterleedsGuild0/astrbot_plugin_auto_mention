@@ -1,11 +1,14 @@
 import asyncio
+import logging
 import math
 import time
 from collections import defaultdict
 from datetime import datetime
 
 from . import cards
-from .store import BEIJING, DAYS, change, remove_member, require, task_by
+from .store import BEIJING, DAYS, change, remove_member, require, task_by, toggle
+
+log = logging.getLogger(__name__)
 
 
 class Service:
@@ -18,6 +21,68 @@ class Service:
         self.pending = {}
         self.last = int(time.time() // 60)
         self.hour = -1
+        self.workers = {}
+        self.reconciling = None
+
+    async def close(self):
+        jobs = list(self.workers.values())
+        if self.reconciling:
+            jobs.append(self.reconciling)
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
+
+    async def lost(self, bot, g):
+        async with self.locks[g]:
+            group = self.store.get(g)
+            scope = group["bots"].get(bot)
+            if not scope or scope.get("lost"):
+                return
+            scope["lost"] = True
+            if group["owner"] == bot:
+                self.cancel(g)
+                group["owner"] = ""
+            for task in scope["tasks"].values():
+                if task["active"]:
+                    toggle(task, False)
+                    task["version"] += 1
+            with self.store.db:
+                self.store.save(g, group)
+                self.store.log(
+                    bot, g, "系统", "群事件", "", "Bot 退群", "须重新指定，已关闭定时"
+                )
+
+    async def reconcile(self):
+        for g, group in self.store.groups().items():
+            ids = {
+                uid
+                for scope in group["bots"].values()
+                for t in scope["tasks"].values()
+                for uid in t["ids"]
+            }
+            if not ids:
+                continue
+            bot = next(
+                (b for b in group["bots"] if self.platform.available(b, g)), None
+            )
+            if not bot:
+                continue
+            try:
+                missing = await self.platform.confirmed_missing(bot, g, ids)
+            except ValueError:
+                continue
+            if missing:
+                await self._remove(g, missing, group["revision"])
+
+    def start_reconcile(self):
+        if not self.reconciling or self.reconciling.done():
+            self.reconciling = asyncio.create_task(self.reconcile())
+            self.reconciling.add_done_callback(self._report)
+
+    @staticmethod
+    def _report(job):
+        if not job.cancelled() and job.exception():
+            log.error("后台任务异常：%s", type(job.exception()).__name__)
 
     def allow(self, key, delay):
         now = time.monotonic()
@@ -79,15 +144,19 @@ class Service:
             return result
 
     async def departed(self, g, uid):
+        await self._remove(g, {uid})
+
+    async def _remove(self, g, missing, revision=None):
         async with self.locks[g]:
             group = self.store.get(g)
-            if uid in group["bots"]:
+            if revision is not None and revision != group["revision"]:
                 return
+            missing = missing.difference(group["bots"])
             changed = False
             with self.store.db:
                 for bot, scope in group["bots"].items():
                     for task in scope["tasks"].values():
-                        if uid in task["ids"]:
+                        for uid in missing.intersection(task["ids"]):
                             remove_member(task, uid)
                             self.store.log(
                                 bot,
@@ -108,7 +177,9 @@ class Service:
         with self.store.db:
             self.store.log(*args)
 
-    async def summon(self, bot, g, tid, actor="", message_id="", minute=None):
+    async def summon(
+        self, bot, g, tid, actor="", message_id="", minute=None, plan_version=None
+    ):
         scheduled = minute is not None
         source = "定时" if scheduled else "群命令"
         async with self.locks[g]:
@@ -119,6 +190,14 @@ class Service:
             cfg = scope["settings"]
             if scheduled:
                 require(t["active"] and t["since"] < minute, "计划已失效")
+                if plan_version is not None:
+                    planned = datetime.fromtimestamp(minute * 60, BEIJING)
+                    require(
+                        t.get("plan_version", 0) == plan_version
+                        and DAYS[planned.weekday()] in t["days"]
+                        and planned.strftime("%H:%M") in t["times"],
+                        "计划已变更",
+                    )
             key = f"s:{tid}:{minute}" if scheduled else f"m:{bot}:{g}:{message_id}"
             db = self.store.db
             if db.execute("SELECT 1 FROM sends WHERE k=?", (key,)).fetchone():
@@ -214,22 +293,40 @@ class Service:
                 k: v for k, v in self.pending.items() if v[0] > time.monotonic()
             }
             self.hour = minute // 60
-        if minute != self.last:
+        if minute > self.last:
+            groups = self.store.groups()
+            # Tolerate a short running-loop stall, never replay startup downtime.
+            for slot in range(max(self.last + 1, minute - 1), minute + 1):
+                date = datetime.fromtimestamp(slot * 60, BEIJING)
+                for g, group in groups.items():
+                    bot = group["owner"]
+                    if not bot or not group["enabled"]:
+                        continue
+                    for t in group["bots"][bot]["tasks"].values():
+                        if (
+                            t["active"]
+                            and t["since"] < slot
+                            and DAYS[date.weekday()] in t["days"]
+                            and date.strftime("%H:%M") in t["times"]
+                        ):
+                            self.queue[g][slot, t["id"]] = (
+                                bot,
+                                t.get("plan_version", 0),
+                                t["name"],
+                            )
             self.last = minute
-            date = datetime.fromtimestamp(now, BEIJING)
-            for g, group in self.store.groups().items():
-                bot = group["owner"]
-                if not bot or not group["enabled"]:
-                    continue
-                for t in group["bots"][bot]["tasks"].values():
-                    if (
-                        t["active"]
-                        and t["since"] < minute
-                        and DAYS[date.weekday()] in t["days"]
-                        and date.strftime("%H:%M") in t["times"]
-                    ):
-                        self.queue[g][minute, t["id"]] = bot
-        await asyncio.gather(*(self.drain(g) for g in list(self.queue)))
+        for g in list(self.queue):
+            if g not in self.workers:
+                self.workers[g] = asyncio.create_task(self._run_group(g))
+
+    async def _run_group(self, g):
+        try:
+            await self.drain(g)
+        except Exception as exc:
+            log.exception("群队列处理失败：%s", type(exc).__name__)
+            self.cancel(g)
+        finally:
+            self.workers.pop(g, None)
 
     async def drain(self, g):
         items = self.queue.get(g)
@@ -237,7 +334,7 @@ class Service:
             self.cancel(g)
             return
         minute, tid = min(items)
-        bot = items[minute, tid]
+        bot, version, name = items[minute, tid]
         if not self.platform.available(bot, g):
             self.record(bot, g, "系统", "定时", tid, "召集", "Bot 离线，跳过")
             self.cancel(g)
@@ -245,8 +342,11 @@ class Service:
         if self.short.get(("failure", g), 0) > time.monotonic():
             return
         try:
-            if await self.summon(bot, g, tid, minute=minute) is None:
+            if (
+                await self.summon(bot, g, tid, minute=minute, plan_version=version)
+                is None
+            ):
                 return
         except ValueError as exc:
-            self.record(bot, g, "系统", "定时", tid, "召集", str(exc))
+            self.record(bot, g, "系统", "定时", name, "召集", str(exc))
         items.pop((minute, tid), None)

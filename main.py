@@ -1,10 +1,10 @@
 import asyncio
+import logging
 import sqlite3
 import time
 from pathlib import Path
 
 from aiohttp import ClientError
-from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, register
 from astrbot.api.web import error_response, json_response, request
@@ -17,6 +17,7 @@ from .core.service import Service
 from .core.store import Store
 
 NAME = "astrbot_plugin_auto_mention"
+logger = logging.getLogger(NAME)
 
 
 class MentionFilter(filter.CustomFilter):
@@ -26,7 +27,7 @@ class MentionFilter(filter.CustomFilter):
         if event.get_platform_name() != "aiocqhttp" or not event.get_group_id():
             return False
         raw = event.message_obj.raw_message
-        if raw.get("notice_type") == "group_decrease":
+        if raw.get("notice_type") in ("group_decrease", "group_increase"):
             return True
         if raw.get("post_type") != "message" or str(event.get_sender_id()) == str(
             event.get_self_id()
@@ -49,25 +50,37 @@ class AutoMention(Star):
         self.store = Store(root / "mentions.sqlite3")
         self.platform = Platform(context, self.store)
         self.service = Service(self.store, self.platform)
-        self.runner = None
+        self.runners = []
         context.register_web_api(f"/{NAME}/panel", self.api, ["POST"], "自动艾特助手")
 
     async def initialize(self):
-        self.runner = asyncio.create_task(self.schedule())
+        self.runners = [
+            asyncio.create_task(self.schedule()),
+            asyncio.create_task(self.directories()),
+        ]
 
     async def terminate(self):
-        if self.runner:
-            self.runner.cancel()
-            await asyncio.gather(self.runner, return_exceptions=True)
+        for runner in self.runners:
+            runner.cancel()
+        await asyncio.gather(*self.runners, return_exceptions=True)
+        await self.service.close()
         self.store.db.close()
+
+    async def directories(self):
+        while True:
+            try:
+                if await self.platform.refresh():
+                    self.service.start_reconcile()
+            except Exception:
+                logger.exception("[AutoMention] 目录刷新失败")
+            await asyncio.sleep(5)
 
     async def schedule(self):
         while True:
             try:
-                await self.platform.refresh()
                 await self.service.tick(time.time())
-            except (sqlite3.Error, OSError, ValueError, ClientError) as exc:
-                logger.error("[AutoMention] 调度异常: %s", type(exc).__name__)
+            except Exception:
+                logger.exception("[AutoMention] 调度异常")
             await asyncio.sleep(1)
 
     def prefixes(self, session=None):
@@ -96,13 +109,12 @@ class AutoMention(Star):
         bot, g, uid = map(
             str, (event.get_self_id(), event.get_group_id(), event.get_sender_id())
         )
-        if raw.get("notice_type") == "group_decrease":
+        if raw.get("notice_type") in ("group_decrease", "group_increase"):
             if uid == bot:
+                self.platform.invalidate()
                 self.platform.groups.get(bot, {}).pop(g, None)
-                if self.store.get(g)["owner"] == bot:
-                    self.service.cancel(g)
-                self.platform.updated = 0
-            else:
+                await self.service.lost(bot, g)
+            elif raw.get("notice_type") == "group_decrease":
                 await self.service.departed(g, uid)
             return
         parts = raw["message"]

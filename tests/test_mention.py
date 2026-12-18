@@ -206,14 +206,19 @@ def test_queue_and_cooldown(app, monkeypatch):
         cmd(app, f"定时 {name} 每天 {clock}")
         cmd(app, "开启定时 " + name)
     monkeypatch.setattr(time, "time", lambda: now)
-    run(app.tick(now))
+
+    async def tick():
+        await app.tick(now)
+        await asyncio.gather(*app.workers.values())
+
+    run(tick())
     assert app.platform.sent == [("100", "200", ["1", "2"])]
     assert len(app.queue["200"]) == 1
     tid = next(iter(app.queue["200"]))[1]
     queued = next(t for t in api(app, "view")["tasks"] if t["id"] == tid)
     cmd(app, "退出 " + queued["name"], admin=False)
     now += 31
-    run(app.tick(now))
+    run(tick())
     assert app.platform.sent[-1][2] == ["2"]
     assert "冷却" in run(app.summon("100", "200", tid, minute=int(now // 60) + 1))
     cmd(app, "停用")
