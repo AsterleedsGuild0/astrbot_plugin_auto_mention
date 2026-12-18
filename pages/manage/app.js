@@ -11,8 +11,26 @@ const esc = (s) =>
       ],
   );
 const disabled = (flag) => (flag ? " disabled" : "");
+const paths = {
+  tasks: "M3 6l2 2 4-5M12 6h9M3 16l2 2 4-5M12 16h9",
+  clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2",
+  logs: "M5 3h14v18H5zM9 8h6M9 12h6M9 16h4",
+  settings: "M3 7h4m5 0h9M3 17h9m5 0h4M7 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M12 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0",
+  refresh: "M20 10a8 8 0 1 0-1 7M20 4v6h-6",
+  edit: "M4 16 17 3l4 4L8 20l-5 1zM14 6l4 4",
+  delete: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+  upload: "M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6",
+  preview: "M2 12Q12-3 22 12 12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+};
+const icon = (key) => paths[key]
+  ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key]}"/></svg>`
+  : "";
+tabs.forEach((button, i) =>
+  button.insertAdjacentHTML("afterbegin", icon(["tasks", "clock", "logs", "settings"][i])),
+);
+$("refresh").insertAdjacentHTML("afterbegin", icon("refresh"));
 const btn = (action, label, off = false, cls = "") =>
-  `<button type="button" data-action="${action}" class="${cls}"${disabled(off)}>${label}</button>`;
+  `<button type="button" data-action="${action}" class="${cls}"${disabled(off)}>${icon(action)}${label}</button>`;
 const api = (data) => bridge.apiPost("panel", data);
 let rows = [],
   view,
@@ -31,9 +49,74 @@ const problem = (e) => note(e.message || String(e), true);
 const current = () => rows.find((x) => x.bot === scope.bot && x.g === scope.g);
 const owned = () => scope.bot === view.owner;
 const ref = (t) => ({ id: t.id, version: t.version });
-function choose(select, choices, value) {
-  select.replaceChildren(...choices.map(([id, name]) => new Option(name, id)));
-  if (choices.some(([id]) => id === value)) select.value = value;
+const options = $("options");
+window.addEventListener("resize", () => options.hidePopover());
+options.onkeydown = (e) => {
+  const items = options.children;
+  const keys = {
+    Home: items[0],
+    End: items[items.length - 1],
+    ArrowDown: e.target.nextElementSibling || items[0],
+    ArrowUp: e.target.previousElementSibling || items[items.length - 1],
+  };
+  if (Object.hasOwn(keys, e.key)) {
+    e.preventDefault();
+    keys[e.key].focus();
+  } else if (e.key === "Tab") options.hidePopover();
+};
+function choose(control, choices, value) {
+  const set = ([id, name] = ["", "暂无选项"]) => {
+    control.value = id;
+    control.textContent = name;
+  };
+  set(choices.find(([id]) => id === value) || choices[0]);
+  control.disabled = !choices.length;
+  control.setAttribute("aria-haspopup", "listbox");
+  control.setAttribute("aria-controls", options.id);
+  control.setAttribute("aria-expanded", "false");
+  control.onkeydown = (e) => {
+    if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+      e.preventDefault();
+      control.click();
+    }
+  };
+  control.onclick = () => {
+    options.replaceChildren();
+    options.setAttribute("aria-label", control.labels[0].firstChild.textContent);
+    for (const choice of choices) {
+      const item = document.createElement("button");
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", choice[0] === control.value);
+      item.tabIndex = -1;
+      item.textContent = choice[1];
+      item.onclick = async () => {
+        options.hidePopover();
+        control.focus();
+        if (choice[0] === control.value) return;
+        const scoped = ["bot", "group"].includes(control.id);
+        if (scoped && !(await discard())) return;
+        set(choice);
+        if (scoped) {
+          if (control.id === "bot") $("group").value = "";
+          await load();
+        } else control.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      options.append(item);
+    }
+    const rect = control.getBoundingClientRect();
+    const below = innerHeight - rect.bottom;
+    const up = below < 245 && rect.top > below;
+    Object.assign(options.style, {
+      left: `${scrollX + rect.left}px`, width: `${rect.width}px`,
+      maxHeight: `${Math.min(300, (up ? rect.top : below) - 10)}px`,
+      top: `${scrollY + (up ? rect.top - 4 : rect.bottom + 4)}px`,
+      transform: up ? "translateY(-100%)" : "none",
+    });
+    options.onbeforetoggle = (e) =>
+      control.setAttribute("aria-expanded", e.newState === "open");
+    options.showPopover({ source: control });
+    options.querySelector('[aria-selected="true"]').focus();
+  };
 }
 function question(title, detail, label) {
   $("prompt").textContent = title;
@@ -144,16 +227,6 @@ function future(label) {
   const at = (y) => Date.parse(`${y}-${label.replace(" ", "T")}:00+08:00`);
   return at(year) < Date.now() ? at(year + 1) : at(year);
 }
-async function switchScope(id) {
-  const value = $(id).value;
-  if (scope) $(id).value = id === "bot" ? scope.bot : scope.g;
-  if (!(await discard())) return;
-  $(id).value = value;
-  if (id === "bot") $("group").replaceChildren();
-  await load();
-}
-$("bot").onchange = () => switchScope("bot");
-$("group").onchange = () => switchScope("group");
 $("refresh").onclick = async () => {
   if (await discard()) await load(true);
 };
@@ -239,8 +312,8 @@ function settings() {
     `<article><div><h3>响应 Bot：${esc(view.owner || "未指定")}</h3>${view.enabled ? "群召集已启用" : "群召集已停用"}</div>${owned() ? btn(view.enabled ? "pause" : "resume", view.enabled ? "停用本群" : "启用本群", !view.live) : btn("owner", "由此 Bot 接管", !view.live)}</article>
   <form class="box" id="settings"><h3>召集规则</h3><div class="grid">${number("limit", "单任务人数上限")}<div class="limits">每天最多 12 个时刻 · 文案 200 字<br>单张配图 5 MiB · 日志保留 30 天</div></div>
   <h3>防刷屏</h3><div class="grid">${number("cooldown", "同任务冷却（秒）")}${number("gap", "群发送间隔（秒）")}${number("user", "发起人冷却（秒，0 关闭）", 0)}</div><small>查询间隔：每人每群 3 秒</small><div id="warnings"></div>
-  <h3>卡片展示</h3><div class="grid"><label>卡片主题<select id="theme"><option value="light">浅色</option><option value="dark">深色</option></select></label><div class="limits">中文字体：${esc(view.font)}</div></div><div id="over" role="alert" class="danger"></div><div><button class="primary" id="apply"${disabled(!view.live)}>保存设置</button></div></form>`;
-  $("theme").value = s.theme;
+  <h3>卡片展示</h3><div class="grid"><label>卡片主题<button type="button" class="pick" id="theme"></button></label><div class="limits">中文字体：${esc(view.font)}</div></div><div id="over" role="alert" class="danger"></div><div><button class="primary" id="apply"${disabled(!view.live)}>保存设置</button></div></form>`;
+  choose($("theme"), [["light", "浅色"], ["dark", "深色"]], s.theme);
   $("settings").oninput = () => {
     dirty = true;
     const over = view.tasks.filter(
@@ -273,7 +346,14 @@ function settings() {
 function logs() {
   records = [];
   $("page").innerHTML =
-    `<div class="grid"><label>起始时间（北京时间）<input id="from" type="datetime-local"></label><label>任务<input id="taskFilter" type="search"></label><label>来源<select id="source"><option value="">全部</option><option>面板</option><option>群命令</option><option>定时</option><option>群事件</option></select></label><label>结果<input id="result" type="search"></label></div><div id="records"></div>${btn("more", "加载更早记录")}`;
+    `<section class="box logs"><div class="grid">
+      <label>起始时间（北京时间）<input id="from" placeholder="YYYY-MM-DD HH:mm" maxlength="16"></label>
+      <label>任务<input id="taskFilter" type="search" placeholder="搜索任务"></label>
+      <label>来源<button class="pick" id="source"></button></label>
+      <label>结果<input id="result" type="search" placeholder="搜索结果或原因"></label>
+    </div><small id="summary" role="status">正在加载日志…</small>
+    <div id="records"></div>${btn("more", "加载更早记录")}</section>`;
+  choose($("source"), [["", "全部"], ...["面板", "群命令", "定时", "群事件"].map(s => [s, s])]);
   $("page").querySelector(".grid").oninput = filterLogs;
   more();
 }
@@ -288,7 +368,10 @@ async function more() {
     filterLogs();
     button.hidden = data.logs.length < 200;
   } catch (e) {
-    if (target.isConnected) problem(e);
+    if (target.isConnected) {
+      $("summary").textContent = "日志加载失败";
+      problem(e);
+    }
   } finally {
     button.disabled = false;
   }
@@ -306,16 +389,25 @@ const actions = {
   owner: "切换 Bot",
 };
 function filterLogs() {
-  const from = Date.parse($("from").value + ":00+08:00") || 0;
-  $("records").innerHTML =
-    records
-      .filter(
+  const raw = $("from").value.trim().replace("T", " ");
+  const stamp = raw.length === 10 ? raw + " 00:00" : raw;
+  const from = Date.parse(stamp.replace(" ", "T") + ":00Z");
+  if (raw && (!Number.isFinite(from) ||
+      new Date(from).toISOString().slice(0, 16).replace("T", " ") !== stamp)) {
+    $("summary").textContent = "请输入有效的北京时间，例如 2026-01-15 09:30";
+    $("records").replaceChildren();
+    return;
+  }
+  const start = raw ? from - 8 * 3600000 : 0;
+  const matches = records.filter(
         (r) =>
-          r.ts * 1000 >= from &&
+          r.ts * 1000 >= start &&
           r.task.includes($("taskFilter").value) &&
           r.source.includes($("source").value) &&
           r.result.includes($("result").value),
-      )
+      );
+  $("summary").textContent = `显示 ${matches.length} 条 · 已加载 ${records.length} 条`;
+  $("records").innerHTML = matches
       .map(
         (r) =>
           `<article><div class="grow"><b>${esc(r.task)} ${esc(actions[r.action] || r.action)}</b><div class="muted">${new Date(r.ts * 1000).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })} · ${esc(r.source)} · ${esc(r.actor)}</div></div><div class="tag ${/未知|提交中/.test(r.result) ? "pending" : /拒绝|失败|异常/.test(r.result) || r.action === "操作失败" ? "danger" : /成功|受理|已清理/.test(r.result) ? "on" : "skipped"}">${esc(r.result)}${r.action === "召集" ? " · " + r.count + " 人" : ""}</div></article>`,
@@ -354,6 +446,7 @@ $("cancel").onclick = async () => {
   if (await discard()) $("editor").close();
 };
 $("editor").oncancel = (e) => {
+  if (e.target !== $("editor")) return;
   e.preventDefault();
   $("cancel").click();
 };
@@ -385,7 +478,11 @@ function edit(t) {
     )
     .join("")}</div>
   <label>文案<textarea id="text" maxlength="200" rows="3">${esc(t?.text)}</textarea></label>
-  <label>配图 · 最大 5 MiB，动图取首帧<input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><img id="sourceImage" class="thumb" hidden alt="当前配图"><div class="actions">${btn("clear", "移除配图")}${btn("preview", "预览卡片")}</div><img id="preview" hidden alt="卡片预览">`,
+  <div class="upload"><small>配图 · 最大 5 MiB，动图取首帧</small>
+    <input id="file" hidden type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+    <div class="actions">${btn("upload", "选择文件")}${btn("clear", "移除配图")}${btn("preview", "预览卡片")}</div>
+    <small id="filename"></small><img id="sourceImage" class="thumb" hidden alt="当前配图">
+  </div><img id="preview" hidden alt="卡片预览">`,
     () => mutate(payload("save")),
   );
   const update = () => {
@@ -442,20 +539,18 @@ function edit(t) {
   $("file").onchange = () => {
     const file = $("file").files[0];
     if (!file) return;
-    const version = ++generation;
-    image = undefined;
-    img.hidden = true;
-    $("error").textContent = "";
     if (file.size > 5242880) {
       $("file").value = "";
       $("error").textContent = "图片超过 5 MiB";
       return;
     }
+    const version = ++generation;
     const reader = new FileReader();
     $("submit").disabled = true;
     reader.onload = () => {
       if (img.isConnected && version === generation) {
         image = reader.result.split(",")[1];
+        $("filename").textContent = file.name;
         display(reader.result, version);
       }
     };
@@ -471,11 +566,13 @@ function edit(t) {
   };
   $("fields").onclick = async (e) => {
     const action = e.target.dataset.action;
+    if (action === "upload") $("file").click();
     if (action === "clear") {
       generation++;
       $("submit").disabled = false;
       $("preview").hidden = true;
       image = "";
+      $("filename").textContent = "";
       dirty = true;
       $("file").value = "";
       img.hidden = true;
