@@ -44,6 +44,16 @@ AstrBot 群聊召集插件。管理员为游戏或活动维护一份名单，群
 
 在装有 AstrBot 4.30.5、插件依赖和 pytest 的隔离环境中运行 `python -m pytest -q tests`。使用 Node.js 24 运行 `node --test tests/planner.test.mjs` 验证跨周冲突与排队预估。测试不需要真实群或平台密钥。
 
+## 构建与发布
+
+VS Code 安装 PowerShell 和 Python Debugger 扩展后，在「运行和调试」选择「安装测试依赖（uv）」，再选择 `.venv` 作为 Python 解释器。可分别运行插件测试和定时排队测试，或选择「打包插件」「打包开发版插件」。
+
+在上述环境中运行 `python scripts/package_plugin.py` 按 `metadata.yaml` 版本生成 `dist/` 下的安装包。加 `--dev-version` 会在包内版本后附加北京时间戳，不修改源码。
+
+GitHub Actions 在推送 `main` 或手动留空版本时测试并上传开发包，保留 7 天。推送 `vX.Y.Z` 标签或手动填写该格式的版本时，工作流会按指定版本打包，将有变化的 `CHANGELOG.md` 自动提交到默认分支，再发布带本次更新说明和 ZIP 的 GitHub Release。默认分支须允许 Actions 写入。手动发布新版本时，标签指向所选的打包提交；已有标签必须与该提交一致。
+
+在 VS Code 选择「生成完整 CHANGELOG」，或运行 `python scripts/generate_changelog.py --all --output CHANGELOG.md`。日志按正式版本倒序排列，忽略合并提交；没有正式标签时列出未发布提交。使用 `--tag v0.1.0` 代替 `--all` 可只生成指定已有标签的发布说明。作者昵称可在 `.vscode/git-nickname-username.json` 映射到 GitHub 用户名。
+
 ## 许可
 
 插件代码使用 [MIT](LICENSE)。内置 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 原始可变字体单独遵循 [SIL Open Font License 1.1](assets/OFL.txt)，分发时请保留字体许可。

@@ -1,0 +1,53 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "安装测试依赖（uv）",
+      "type": "PowerShell",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "script": "if (!(Test-Path .venv)) { uv venv --python 3.13 .venv }; uv pip install --python .venv -r requirements-dev.txt"
+    },
+    {
+      "name": "运行插件测试",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": ["-q", "tests"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "运行定时排队测试",
+      "type": "node",
+      "request": "launch",
+      "runtimeArgs": ["--test"],
+      "program": "${workspaceFolder}/tests/planner.test.mjs",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "生成完整 CHANGELOG",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/generate_changelog.py",
+      "cwd": "${workspaceFolder}",
+      "args": ["--all", "--output", "CHANGELOG.md"],
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "打包插件",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/package_plugin.py",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "打包开发版插件",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/package_plugin.py",
+      "args": ["--dev-version"],
+      "console": "integratedTerminal"
+    }
+  ]
+}

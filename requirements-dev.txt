@@ -1,0 +1,4 @@
+-r requirements.txt
+astrbot==4.30.5
+pytest
+PyYAML

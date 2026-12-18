@@ -1,0 +1,108 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '发布版本（vX.Y.Z），留空只构建开发版'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ inputs.version || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: uv pip install --system -r requirements-dev.txt
+      - run: python -m pytest -q tests
+      - run: node --test tests/planner.test.mjs
+      - name: 打包并检查 ZIP
+        id: package
+        env:
+          VERSION: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || inputs.version }}
+        run: |
+          if [[ -n "$VERSION" ]]; then
+            python scripts/package_plugin.py --package-version "$VERSION"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          else
+            python scripts/package_plugin.py --dev-version
+          fi
+          python -m zipfile -t dist/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auto-mention
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    if: needs.build.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: auto-mention-changelog
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: 生成本次发布说明和完整更新日志
+        run: |
+          if git show-ref --verify --quiet "refs/tags/$VERSION"; then
+            test "$(git rev-parse "refs/tags/$VERSION^{commit}")" = "$GITHUB_SHA"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            # 手动发布新版本时先在运行器中标记打包提交，发布时再创建远程标签。
+            git tag "$VERSION" "$GITHUB_SHA"
+          fi
+          python scripts/generate_changelog.py --tag "$VERSION" > "$RUNNER_TEMP/notes.md"
+          python scripts/generate_changelog.py --all --output CHANGELOG.md
+          test -s "$RUNNER_TEMP/notes.md"
+          test -s CHANGELOG.md
+      - name: 将更新日志写回默认分支
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- CHANGELOG.md
+          if ! git diff --cached --quiet; then
+            git commit -m 'chore🔧: 更新 CHANGELOG'
+            git push origin "HEAD:refs/heads/$BRANCH"
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: auto-mention
+          path: packages
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.VERSION }}
+          name: ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          body_path: ${{ runner.temp }}/notes.md
+          files: packages/*.zip
+          fail_on_unmatched_files: true
