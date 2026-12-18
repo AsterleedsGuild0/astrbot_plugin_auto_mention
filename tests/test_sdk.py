@@ -36,5 +36,9 @@ def test_group_filter(tmp_path, monkeypatch):
     assert accepts("开黑来人")
     assert accepts("!来人 帮助")
     assert not accepts("/来人 帮助")
+    msg.raw_message = {"post_type": "notice", "notice_type": "group_decrease"}
+    assert listener.filter(
+        AstrMessageEvent("", msg, adapter, "111"), {"wake_prefix": ["!"]}
+    )
     msg.group_id = ""
     assert not accepts("开黑来人")

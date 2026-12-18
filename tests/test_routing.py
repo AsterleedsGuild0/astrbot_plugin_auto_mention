@@ -50,6 +50,20 @@ def router():
     store.db.close()
 
 
+def test_directory_order_stable_after_edit(router):
+    from core.panel import panel
+
+    app, _ = router
+
+    def groups():
+        directory = asyncio.run(panel(app, "admin", {"op": "directory"}, ["/"]))
+        return [row["g"] for row in directory["rows"]]
+
+    assert groups() == ["10", "11"]
+    asyncio.run(prepare(app, "10"))
+    assert groups() == ["10", "11"]
+
+
 def test_discovery(router):
     app, client = router
     p = app.platform

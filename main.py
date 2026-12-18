@@ -6,7 +6,7 @@ from pathlib import Path
 
 from aiohttp import ClientError
 from astrbot.api.event import AstrMessageEvent, filter
-from astrbot.api.star import Context, Star, register
+from astrbot.api.star import Context, Star
 from astrbot.api.web import error_response, json_response, request
 from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
 
@@ -41,7 +41,6 @@ class MentionFilter(filter.CustomFilter):
         return True
 
 
-@register(NAME, "AsterleedsGuild0", "自动艾特助手", "0.1.0")
 class AutoMention(Star):
     def __init__(self, context: Context):
         super().__init__(context)
@@ -128,7 +127,8 @@ class AutoMention(Star):
             return
         parts = raw["message"]
         prefixes, (mode, text) = event.get_extra(NAME)
-        await self.platform.refresh()
+        if await self.platform.refresh():
+            self.service.start_reconcile()
         try:
             group = self.store.get(g)
         except InvalidGroup:

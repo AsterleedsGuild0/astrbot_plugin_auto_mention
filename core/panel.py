@@ -31,6 +31,7 @@ async def panel(service, user, data, prefixes):
                         "state": state,
                     }
                 )
+        rows.sort(key=lambda row: (row["bot"], row["g"]))
         return {"rows": rows}
     bot, g = data["bot"], data["g"]
     group = store.get(g)

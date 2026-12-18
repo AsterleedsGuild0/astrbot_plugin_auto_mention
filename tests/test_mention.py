@@ -69,6 +69,123 @@ def ref(t):
     return {"id": t["id"], "version": t["version"]}
 
 
+def test_prefix_and_normalized_details(app):
+    name = "Cafe\u0301"
+
+    def send(text, uid="1", admin=True):
+        return run(command(app, "100", "200", uid, admin, text, [], ["!"]))
+
+    send(f"新建 {name} 1 2")
+    assert parse([{"type": "text", "data": {"text": name + "来人"}}], ["!"]) == (
+        "summon",
+        "Café",
+    )
+    send(f"定时 {name} 周一,周五 20:00,21:30")
+    _, summary = send(f"详情 {name}")
+    assert all(x in summary for x in ("周一、周五", "20:00 / 21:30", "定时关闭"))
+    _, mine = send("我的", "2", False)
+    assert "!来人 退出" in mine and "Café来人" in mine
+    assert send("帮助", "2", False) is None
+    with pytest.raises(ValueError, match="!来人 列表"):
+        send("详情 不存在", "3", False)
+    assert "新建" not in send("帮助", "4", False)[1]
+    assert "新建" in send("帮助", "5")[1]
+
+
+def test_pagination(app):
+    for i in range(11):
+        api(app, "save", name=f"游戏{i:02}", ids=["1"])
+    api(app, "save", name="其他", ids=["2"])
+    _, mine = cmd(app, "我的 2", admin=False)
+    assert (
+        "游戏10来人" in mine and "第 2/2 页 · 共 11 项" in mine and "其他" not in mine
+    )
+    with pytest.raises(ValueError, match="1～2"):
+        cmd(app, "列表 3", "3", False)
+
+
+def test_metadata_without_roster_and_stale_writes(app):
+    cmd(app, "新建 工作日 1 2")
+    t = first(app)
+    app.platform.roster.clear()
+    cmd(app, "改名 工作日 开黑")
+    cmd(app, "文案 开黑 今晚集合")
+    assert first(app)["text"] == "今晚集合"
+    with pytest.raises(ValueError, match="更新"):
+        api(app, "save", name="旧名", ids=["1", "2"], **ref(t))
+    with pytest.raises(ValueError, match="获取群员"):
+        cmd(app, "加人 开黑 3")
+    assert first(app)["ids"] == ["1", "2"] and not app.platform.sent
+
+
+def test_user_cooldown_and_offline_cleanup(app, monkeypatch):
+    cmd(app, "新建 A 1 2")
+    cmd(app, "新建 B 1 2")
+    a, b = api(app, "view")["tasks"]
+    now = 1_800_000_000
+    monkeypatch.setattr(time, "time", lambda: now)
+    run(app.summon("100", "200", a["id"], "1", "1"))
+    now += 31
+    assert "冷却" in run(app.summon("100", "200", b["id"], "1", "2"))
+    run(app.summon("100", "200", b["id"], "2", "3"))
+    assert app.platform.sent == [("100", "200", ["2"]), ("100", "200", ["1"])]
+    app.platform.online = False
+    for t in (a, b):
+        app.queue["200"][1, t["id"]] = ("100", 0, t["name"])
+    run(app.drain("200"))
+    assert not app.queue
+    assert {
+        r["task"]
+        for r in app.store.history("100", "200", now + 1)
+        if "离线" in r["result"]
+    } == {"A", "B"}
+
+
+def test_card_fallback_and_orientation(monkeypatch):
+    raw = io.BytesIO()
+    exif = Image.Exif()
+    exif[274] = 6
+    Image.new("RGB", (48, 96), "blue").save(raw, "JPEG", exif=exif)
+    photo, _ = cards.normalize(raw.getvalue())
+    assert Image.open(io.BytesIO(photo)).size == (96, 48)
+    transparent = io.BytesIO()
+    Image.new("RGBA", (200, 100), (0, 0, 0, 0)).save(transparent, "PNG")
+    for theme in ("light", "dark"):
+        jpeg = cards.render("开黑", "测试", "预览", theme, transparent.getvalue())
+        with Image.open(io.BytesIO(jpeg)) as im:
+            assert min(im.getpixel((410, 210))) > 0
+
+    def missing():
+        raise OSError("missing font")
+
+    monkeypatch.setattr(cards, "font_path", missing)
+    parts = cards.message("游戏", "集合", "预览", "light", None, ["1"])
+    assert [p["type"] for p in parts] == ["text", "at"] and "集合" in parts[0]["data"][
+        "text"
+    ]
+
+
+@pytest.mark.parametrize("action", ["pause", "owner", "plan", "delete"])
+def test_queued_task_invalidated(app, action):
+    cmd(app, "新建 A 1")
+    cmd(app, "定时 A 每天 20:00")
+    cmd(app, "开启定时 A")
+    t = first(app)
+    app.queue["200"][1, t["id"]] = ("100", t["plan_version"], "A")
+    if action == "owner":
+        app.store.discover({"200": {"101": "备用"}}, True)
+        api(app, "owner", bot="101", revision=api(app, "view")["revision"])
+    elif action == "plan":
+        api(app, action, days=["周二"], times=["21:00"], **ref(t))
+    elif action == "pause":
+        api(app, "pause")
+        api(app, "resume")
+    else:
+        api(app, "delete", **ref(t))
+    assert not app.queue.get("200")
+    assert not app.platform.sent
+
+
 def test_raw_commands_and_permissions(app):
     text = {"type": "text", "data": {"text": " 开黑来人 "}}
     assert parse([text], ["/"]) == ("summon", "开黑")
