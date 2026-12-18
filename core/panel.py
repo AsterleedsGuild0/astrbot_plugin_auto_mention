@@ -112,5 +112,17 @@ async def panel(service, user, data, prefixes):
         except OSError as exc:
             raise ValueError("未找到中文字体，请设置 AUTOMENTION_FONT") from exc
         return {"image": cards.encode(jpg), "animated": animated}
-    message = await service.edit(bot, g, user, "面板", data, True, prefixes, raw)
+    try:
+        message = await service.edit(bot, g, user, "面板", data, True, prefixes, raw)
+    except ValueError as exc:
+        service.record(
+            bot,
+            g,
+            user,
+            "面板",
+            scope["tasks"].get(data.get("id"), {}).get("name", ""),
+            op,
+            "失败：" + str(exc),
+        )
+        raise
     return {"message": message + ("，动图已取首帧" if animated else "")}

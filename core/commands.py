@@ -81,7 +81,8 @@ async def command(service, bot, g, actor, admin, text, parts, prefixes):
         return
 
     async def card(title, body, badge="自动艾特助手", photo=None):
-        return await asyncio.to_thread(cards.message, title, body, badge, theme, photo)
+        parts = await asyncio.to_thread(cards.message, title, body, badge, theme, photo)
+        return parts, f"{badge} · {title}\n{body}"
 
     if cmd == "帮助":
         body = "开黑来人 · 召集群友\n/来人 列表 [页码]　/来人 我的\n/来人 详情 开黑　/来人 退出 开黑\n/来人 状态"

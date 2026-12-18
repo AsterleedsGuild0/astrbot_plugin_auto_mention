@@ -14,7 +14,7 @@ from .core.commands import command, parse
 from .core.panel import panel
 from .core.platform import Platform
 from .core.service import Service
-from .core.store import Store
+from .core.store import InvalidGroup, Store
 
 NAME = "astrbot_plugin_auto_mention"
 logger = logging.getLogger(NAME)
@@ -120,7 +120,10 @@ class AutoMention(Star):
         parts = raw["message"]
         prefixes, (mode, text) = event.get_extra(NAME)
         await self.platform.refresh()
-        group = self.store.get(g)
+        try:
+            group = self.store.get(g)
+        except InvalidGroup:
+            return
         if group["owner"] != bot or not self.platform.available(bot, g):
             return
         scope = group["bots"][bot]
@@ -148,10 +151,10 @@ class AutoMention(Star):
                 )
         except ValueError as exc:
             result = str(exc) if self.service.allow(("bad", g, uid), 3) else None
+            if result:
+                self.service.record(bot, g, uid, "群命令", "", "操作失败", result)
         except (sqlite3.Error, OSError, ClientError) as exc:
             logger.error("[AutoMention] 群操作异常: %s", type(exc).__name__)
             result = "操作未完成，请检查连接和插件日志"
         if result:
-            if isinstance(result, str):
-                result = [{"type": "text", "data": {"text": result}}]
-            await self.platform.send(bot, g, result)
+            await self.service.reply(bot, g, uid, result)

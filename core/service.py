@@ -3,6 +3,7 @@ import logging
 import math
 import time
 from collections import defaultdict
+from contextlib import nullcontext
 from datetime import datetime
 
 from . import cards
@@ -91,14 +92,41 @@ class Service:
         self.short[key] = now + delay
         return True
 
-    def cancel(self, g, task_id=None):
-        if g in self.queue:
-            if task_id is None:
-                self.queue.pop(g)
-            else:
-                for key in list(self.queue[g]):
-                    if key[1] == task_id:
-                        del self.queue[g][key]
+    def cancel(self, g, task_id=None, reason="计划已取消"):
+        items = self.queue.get(g)
+        if items:
+            with nullcontext() if self.store.db.in_transaction else self.store.db:
+                for key in list(items):
+                    if task_id is None or key[1] == task_id:
+                        bot, _, name = items.pop(key)
+                        self.store.log(bot, g, "系统", "定时", name, "取消排队", reason)
+        if not items:
+            self.queue.pop(g, None)
+
+    async def reply(self, bot, g, actor, result):
+        # Only ordinary cards can fall back after a definite rejection.
+        if isinstance(result, str):
+            parts, fallback = [{"type": "text", "data": {"text": result}}], None
+        else:
+            parts, fallback = result
+        if not self.platform.available(bot, g):
+            self.record(bot, g, actor, "群命令", "", "回复", "Bot 离线")
+            return
+        status = await self.platform.send(bot, g, parts)
+        if status == "平台已受理":
+            return
+        if (
+            status == "平台拒绝"
+            and fallback
+            and len(parts) == 1
+            and parts[0]["type"] == "image"
+            and self.platform.available(bot, g)
+        ):
+            outcome = await self.platform.send(
+                bot, g, [{"type": "text", "data": {"text": fallback}}]
+            )
+            status += "，文字降级：" + outcome
+        self.record(bot, g, actor, "群命令", "", "回复", status)
 
     async def edit(
         self, bot, g, actor, source, data, admin, prefixes, image=None, preview=False
@@ -113,6 +141,7 @@ class Service:
             old = scope["tasks"].get(data.get("id"))
             previous = old["photo"] if old else ""
             name = old["name"] if old else ""
+            before = old.copy() if old else {}
             result = change(group, bot, data, members, prefixes, actor, admin, image)
             task = (
                 old
@@ -134,8 +163,49 @@ class Service:
                         "INSERT INTO images VALUES (?,?)", (task["photo"], image)
                     )
                 self.store.save(g, group)
+                action, detail = op, "成功"
+                if op == "save":
+                    actions = []
+                    if not before:
+                        actions.append("新建任务")
+                    else:
+                        if name != task["name"]:
+                            actions.append("改名")
+                        added = len(set(task["ids"]) - set(before["ids"]))
+                        removed = len(set(before["ids"]) - set(task["ids"]))
+                        if added:
+                            actions.append(f"增加 {added} 人")
+                        if removed:
+                            actions.append(f"移除 {removed} 人")
+                        if before["text"] != task["text"]:
+                            actions.append("修改文案")
+                    if image is not None:
+                        actions.append(
+                            ("替换配图" if previous else "添加配图")
+                            if image
+                            else "清除配图"
+                        )
+                    action = "、".join(actions) or "保存任务"
+                elif op == "plan":
+
+                    def summary(item):
+                        return (
+                            "、".join(item["days"]) + " " + "/".join(item["times"])
+                            if item["times"]
+                            else "无"
+                        )
+
+                    detail = f"成功：{summary(before)} → {summary(task)}"
+                elif op in ("pause", "owner"):
+                    detail = f"成功，取消排队 {len(self.queue.get(g, {}))} 项"
                 self.store.log(
-                    bot, g, actor, source, task["name"] if task else name, op, "成功"
+                    bot,
+                    g,
+                    actor,
+                    source,
+                    task["name"] if task else name,
+                    action,
+                    detail,
                 )
             if op in ("owner", "pause"):
                 self.cancel(g)
@@ -265,10 +335,9 @@ class Service:
             if not self.platform.available(bot, g):
                 return skip("Bot 已离线")
             now = time.time()
-            if not self.store.reserve(key, clocks, now):
+            row = self.store.reserve(key, clocks, now, audit, len(ids))
+            if not row:
                 return ""
-            with db:
-                row = self.store.log(*audit, "提交中", len(ids))
             result = "结果未知"
             try:
                 result = await self.platform.send(bot, g, parts)
@@ -294,7 +363,7 @@ class Service:
             }
             self.hour = minute // 60
         if minute > self.last:
-            groups = self.store.groups()
+            groups = self.store.groups(scheduled=True)
             # Tolerate a short running-loop stall, never replay startup downtime.
             for slot in range(max(self.last + 1, minute - 1), minute + 1):
                 date = datetime.fromtimestamp(slot * 60, BEIJING)
@@ -336,8 +405,7 @@ class Service:
         minute, tid = min(items)
         bot, version, name = items[minute, tid]
         if not self.platform.available(bot, g):
-            self.record(bot, g, "系统", "定时", tid, "召集", "Bot 离线，跳过")
-            self.cancel(g)
+            self.cancel(g, reason="Bot 离线，跳过")
             return
         if self.short.get(("failure", g), 0) > time.monotonic():
             return

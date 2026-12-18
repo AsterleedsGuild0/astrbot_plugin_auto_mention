@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import sqlite3
 import time
@@ -218,10 +219,69 @@ def remove_member(task, uid):
         toggle(task, False)
 
 
+class InvalidGroup(ValueError):
+    """Never replace an unreadable group with an empty snapshot."""
+
+
+def _decode(body):
+    try:
+        group = json.loads(body)
+        bots = group["bots"]
+        if (
+            not isinstance(bots, dict)
+            or not isinstance(group["owner"], str)
+            or (group["owner"] and group["owner"] not in bots)
+        ):
+            raise ValueError
+        group.setdefault("revision", 0)
+        group.setdefault("enabled", True)
+        if type(group["enabled"]) is not bool or type(group["revision"]) is not int:
+            raise ValueError
+        for scope in bots.values():
+            settings = scope.setdefault("settings", {})
+            for k, v in DEFAULTS.items():
+                value = settings.setdefault(k, v)
+                if type(value) is not type(v) or (
+                    type(v) is int and value < (0 if k == "user" else 1)
+                ):
+                    raise ValueError
+            if not isinstance(scope["name"], str):
+                raise TypeError
+            for tid, t in scope["tasks"].items():
+                t.setdefault("plan_version", 0)
+                t.setdefault("since", 0)
+                t.setdefault("active", False)
+                t.setdefault("text", "")
+                t.setdefault("photo", "")
+                t.setdefault("days", [])
+                t.setdefault("times", [])
+                if (
+                    t["id"] != tid
+                    or not all(isinstance(t[k], str) for k in ("name", "text", "photo"))
+                    or not isinstance(t["ids"], list)
+                    or not all(isinstance(i, str) and i.isdecimal() for i in t["ids"])
+                    or type(t["active"]) is not bool
+                    or not all(
+                        type(t[k]) is int for k in ("version", "plan_version", "since")
+                    )
+                ):
+                    raise ValueError
+                if t["active"] or t["days"] or t["times"]:
+                    schedule(t["days"], t["times"])
+        return group
+    except (KeyError, AttributeError, TypeError, ValueError, RecursionError) as exc:
+        raise InvalidGroup("群配置损坏，已隔离，请从备份恢复") from exc
+
+
 class Store:
     def __init__(self, path):
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version > 1:
+            self.db.close()
+            raise ValueError("数据库版本较新，禁止降级写入")
+        self.invalid = set()
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS groups(g TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS images(id TEXT PRIMARY KEY, bytes BLOB);
@@ -232,19 +292,36 @@ class Store:
         CREATE INDEX IF NOT EXISTS log_scope ON logs(bot,g,ts);
         """)
         with self.db:
+            if version == 0:
+                self.db.execute("BEGIN IMMEDIATE")
+                self.db.execute("CREATE TABLE scheduled(g TEXT PRIMARY KEY)")
+                for g, group in self.groups().items():
+                    self.save(g, group)
+                self.db.execute("PRAGMA user_version=1")
             self.db.execute("UPDATE sends SET result='结果未知' WHERE result='提交中'")
             self.db.execute("UPDATE logs SET result='结果未知' WHERE result='提交中'")
 
-    def groups(self):
-        return {
-            r["g"]: json.loads(r["body"])
-            for r in self.db.execute("SELECT * FROM groups")
-        }
+    def groups(self, scheduled=False):
+        sql = "SELECT * FROM groups"
+        if scheduled:
+            sql += " WHERE g IN (SELECT g FROM scheduled)"
+        result = {}
+        for g, body in self.db.execute(sql):
+            try:
+                result[g] = _decode(body)
+            except InvalidGroup:
+                if g not in self.invalid:
+                    self.invalid.add(g)
+                    logging.getLogger(__name__).error(
+                        "群配置损坏，已保留原始数据并隔离，当前共 %d 个",
+                        len(self.invalid),
+                    )
+        return result
 
     def get(self, g):
         row = self.db.execute("SELECT body FROM groups WHERE g=?", (g,)).fetchone()
         return (
-            json.loads(row[0])
+            _decode(row[0])
             if row
             else {"owner": "", "bots": {}, "enabled": True, "revision": 0}
         )
@@ -256,10 +333,23 @@ class Store:
             (g, json.dumps(group, ensure_ascii=False)),
         )
 
+        owner = group["owner"]
+        if (
+            owner
+            and group["enabled"]
+            and any(t["active"] for t in group["bots"][owner]["tasks"].values())
+        ):
+            self.db.execute("INSERT OR IGNORE INTO scheduled VALUES (?)", (g,))
+        else:
+            self.db.execute("DELETE FROM scheduled WHERE g=?", (g,))
+
     def discover(self, groups, complete):
         with self.db:
             for g, names in groups.items():
-                group = self.get(g)
+                try:
+                    group = self.get(g)
+                except InvalidGroup:
+                    continue
                 changed = False
                 for bot, name in names.items():
                     if bot not in group["bots"]:
@@ -314,7 +404,7 @@ class Store:
         row = self.db.execute("SELECT ts FROM clocks WHERE k=?", (key,)).fetchone()
         return max(0, row[0] + seconds - now) if row else 0
 
-    def reserve(self, key, clocks, now):
+    def reserve(self, key, clocks, now, audit=None, count=0):
         with self.db:
             if not self.db.execute(
                 "INSERT OR IGNORE INTO sends VALUES (?,?,'提交中')", (key, now)
@@ -323,4 +413,6 @@ class Store:
             self.db.executemany(
                 "INSERT OR REPLACE INTO clocks VALUES (?,?)", [(k, now) for k in clocks]
             )
+            if audit:
+                return self.log(*audit, "提交中", count)
         return True
