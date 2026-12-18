@@ -1,0 +1,196 @@
+import asyncio
+import re
+import time
+
+from . import cards
+from .store import next_run, require, task_by
+
+READ = {"帮助", "列表", "详情", "我的", "状态"}
+OPERATIONS = {
+    "启用": "resume",
+    "停用": "pause",
+    "开启定时": "on",
+    "关闭定时": "off",
+    "定时": "plan",
+    "确认删除": "delete",
+    "退出": "exit",
+}
+
+
+def parse(parts, prefixes):
+    if not isinstance(parts, list) or not parts:
+        return
+    text = "".join(str(p["data"]["text"]) for p in parts if p["type"] == "text").strip()
+    for prefix in sorted(prefixes, key=len, reverse=True):
+        start = prefix + "来人"
+        if text == start or (text.startswith(start) and text[len(start)].isspace()):
+            return "command", text[len(start) :].strip() or "帮助"
+    if (
+        len(text) > 2
+        and text.endswith("来人")
+        and all(p["type"] == "text" for p in parts)
+    ):
+        return "summon", text[:-2]
+
+
+def status(t, enabled):
+    if not t["ids"]:
+        return "暂无成员"
+    if not t["active"]:
+        return "定时关闭"
+    return "下次 " + next_run(t) + " 北京时间" if enabled else "已暂停"
+
+
+def listing(scope, enabled, actor, mine, page):
+    rows = sorted(
+        (t for t in scope["tasks"].values() if not mine or actor in t["ids"]),
+        key=lambda t: t["name"],
+    )
+    if not rows:
+        return "尚未加入任务" if mine else "暂无任务，请联系群管理员创建"
+    total = (len(rows) + 9) // 10
+    require(
+        page.isdecimal() and len(page) < 10 and 1 <= int(page) <= total,
+        f"有效页码 1～{total}",
+    )
+    start = (int(page) - 1) * 10
+    lines = [
+        f"{t['name']}来人 · {len(t['ids'])} 人 · {status(t, enabled)}"
+        for t in rows[start : start + 10]
+    ]
+    lines.append(f"第 {page}/{total} 页 · 共 {len(rows)} 项")
+    if mine:
+        lines.append("退出：/来人 退出 任务名")
+    return "\n".join(lines)
+
+
+async def command(service, bot, g, actor, admin, text, parts, prefixes):
+    group = service.store.get(g)
+    scope = group["bots"][bot]
+    theme = scope["settings"]["theme"]
+    args = text.split()
+    cmd = args[0]
+    require(admin or cmd in READ or cmd == "退出", "仅群主、群管理员或超级管理员可操作")
+    allowed = {"text"}
+    if cmd in ("加人", "减人", "新建"):
+        allowed.add("at")
+    if cmd == "配图":
+        allowed.add("image")
+    require(all(p["type"] in allowed for p in parts), "此命令包含不支持的消息段")
+    if (cmd in READ or cmd == "预览") and not service.allow(("query", g, actor), 3):
+        return
+
+    async def card(title, body, badge="自动艾特助手", photo=None):
+        return await asyncio.to_thread(cards.message, title, body, badge, theme, photo)
+
+    if cmd == "帮助":
+        body = "开黑来人 · 召集群友\n/来人 列表 [页码]　/来人 我的\n/来人 详情 开黑　/来人 退出 开黑\n/来人 状态"
+        if admin:
+            body += "\n\n管理命令 · /来人 后接\n新建 开黑 QQ号　加人/减人 开黑 QQ号\n文案 开黑 内容　配图 开黑 [图片]\n清文案/清配图/预览 开黑\n改名 开黑 排位　删除 开黑\n定时 开黑 每天 20:00\n开启定时/关闭定时 开黑\n停用/启用 · 本群召集"
+        return await card(
+            "召集指南",
+            body.replace("/来人", (prefixes[0] if prefixes else "/") + "来人"),
+        )
+    if cmd in ("列表", "我的"):
+        require(len(args) <= 2, "请指定一个页码")
+        return await card(
+            "我的任务" if cmd == "我的" else "本群任务",
+            listing(
+                scope,
+                group["enabled"],
+                actor,
+                cmd == "我的",
+                args[1] if len(args) > 1 else "1",
+            ),
+        )
+    if cmd == "状态":
+        cfg = scope["settings"]
+        return await card(
+            "本群已启用" if group["enabled"] else "本群已停用",
+            f"响应 Bot：{bot}\n单任务上限 {cfg['limit']} 人\n任务冷却 {cfg['cooldown']} 秒 · 群间隔 {cfg['gap']} 秒\n发起人冷却 {cfg['user']} 秒",
+        )
+    data = {"op": OPERATIONS.get(cmd, "save")}
+    image = None
+    animated = False
+    if cmd in ("停用", "启用"):
+        require(len(args) == 1, "群级开关不接受任务名")
+    else:
+        require(len(args) >= 2, "请提供任务名，发送 /来人 帮助 查看用法")
+        name = args[1]
+        if cmd == "新建":
+            data.update(name=name, ids=[])
+        else:
+            t = task_by(scope, "name", name)
+            data.update(
+                id=t["id"], version=t["version"], name=name, ids=t["ids"].copy()
+            )
+        if cmd in ("加人", "减人", "新建"):
+            ids = args[2:] + [str(p["data"]["qq"]) for p in parts if p["type"] == "at"]
+            require(
+                ids and all(i.isascii() and i.isdecimal() and i != bot for i in ids),
+                "请提供本群 QQ 号或 @ 成员，不支持全体或 Bot",
+            )
+            if cmd == "减人":
+                require(set(ids) <= set(data["ids"]), "含不在任务中的成员")
+                data["ids"] = [i for i in data["ids"] if i not in ids]
+            else:
+                data["ids"].extend(ids)
+        elif cmd == "文案":
+            require(len(args) >= 3, "请提供文案")
+            data["text"] = text.split(None, 2)[2]
+        elif cmd == "改名":
+            require(len(args) == 3, "请提供新名称")
+            data["name"] = args[2]
+        elif cmd == "定时":
+            from .store import DAYS
+
+            require(len(args) == 4, "示例：/来人 定时 开黑 周一,周五 20:00,21:30")
+            data.update(
+                days=DAYS if args[2] == "每天" else re.split("[,，]", args[2]),
+                times=re.split("[,，]", args[3]),
+            )
+        else:
+            require(len(args) == 2, "参数过多")
+            if cmd in ("预览", "详情"):
+                photo = service.store.photo(t["photo"])
+                if cmd == "预览":
+                    return await card(
+                        name + "来人",
+                        f"{t['text']}\n名单 {len(t['ids'])} 人",
+                        "预览",
+                        photo,
+                    )
+                members = await service.platform.members(bot, g)
+                names = "、".join(members.get(i, "待核验") for i in t["ids"])
+                return await card(
+                    name,
+                    f"{t['text']}\n{names}\n{status(t, group['enabled'])}",
+                    "任务详情",
+                    photo,
+                )
+            if cmd == "清文案":
+                data["text"] = ""
+            elif cmd == "清配图":
+                image = b""
+            elif cmd == "配图":
+                images = [p["data"] for p in parts if p["type"] == "image"]
+                require(len(images) == 1, "请随消息附一张图片")
+                raw = await cards.from_qq(
+                    images[0].get("url") or images[0].get("file", "")
+                )
+                image, animated = await asyncio.to_thread(cards.normalize, raw)
+            elif cmd in ("删除", "确认删除"):
+                key = bot, g, actor, name
+                if cmd == "删除":
+                    service.pending[key] = time.monotonic() + 60, t["id"], t["version"]
+                    return f"将删除{name}（{len(t['ids'])} 人）及计划，60 秒内发送 {prefixes[0]}来人 确认删除 {name}"
+                expiry, tid, version = service.pending.pop(key, (0, "", 0))
+                require(
+                    expiry > time.monotonic()
+                    and (tid, version) == (t["id"], t["version"]),
+                    "确认已失效，请重新发起删除",
+                )
+            elif cmd not in OPERATIONS:
+                raise ValueError("未知操作，请查看 /来人 帮助")
+    result = await service.edit(bot, g, actor, "群命令", data, admin, prefixes, image)
+    return await card("操作成功", result + ("\n动图已取首帧" if animated else ""))
