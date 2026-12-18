@@ -180,4 +180,8 @@ def message(title, body, badge, theme, photo, ids=()):
         parts = [{"type": "image", "data": {"file": "base64://" + encode(data)}}]
     except (OSError, ValueError):
         parts = [{"type": "text", "data": {"text": f"{badge} · {title}\n{body}"}}]
-    return parts + [{"type": "at", "data": {"qq": uid}} for uid in ids]
+    for index, uid in enumerate(ids):
+        if index:
+            parts.append({"type": "text", "data": {"text": " "}})
+        parts.append({"type": "at", "data": {"qq": uid}})
+    return parts

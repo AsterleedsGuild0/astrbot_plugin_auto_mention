@@ -155,6 +155,13 @@ def test_card_fallback_and_orientation(monkeypatch):
         with Image.open(io.BytesIO(jpeg)) as im:
             assert min(im.getpixel((410, 210))) > 0
 
+    parts = cards.message("游戏", "集合", "手动", "light", None, ["1", "2"])
+    assert parts[1:] == [
+        {"type": "at", "data": {"qq": "1"}},
+        {"type": "text", "data": {"text": " "}},
+        {"type": "at", "data": {"qq": "2"}},
+    ]
+
     def missing():
         raise OSError("missing font")
 
