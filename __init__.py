@@ -1,0 +1,1 @@
+"""AutoMention for AstrBot."""
