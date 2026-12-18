@@ -11,7 +11,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     '__init__.py', 'main.py', 'requirements.txt', 'logo.png', 'LICENSE',
-    'README.md', 'AGENTS.md', 'docs/PRD.md', 'assets/NotoSansSC.ttf', 'assets/OFL.txt',
+    'README.md', 'CHANGELOG.md', 'AGENTS.md', 'docs/PRD.md',
+    'docs/manual.jpg', 'docs/scheduled.jpg', 'docs/webui.png',
+    'assets/NotoSansSC.ttf', 'assets/OFL.txt',
     'pages/manage/index.html', 'pages/manage/style.css', 'pages/manage/app.js',
     'pages/manage/planner.js', 'pages/manage/logo.png',
 )
