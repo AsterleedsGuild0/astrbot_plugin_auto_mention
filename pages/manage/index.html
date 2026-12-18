@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>自动艾特助手</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1><span>@</span> 自动艾特助手</h1>
+        <dl>
+          <div>
+            <dt>任务</dt>
+            <dd id="count">—</dd>
+          </div>
+          <div>
+            <dt>定时开启</dt>
+            <dd id="active">—</dd>
+          </div>
+          <div>
+            <dt>下次提醒 · 北京时间</dt>
+            <dd id="next">—</dd>
+          </div>
+        </dl>
+      </header>
+      <section class="scope">
+        <label>Bot 账号<select id="bot"></select></label
+        ><label>群聊<select id="group"></select></label
+        ><button id="refresh">刷新</button>
+      </section>
+      <nav role="tablist" aria-label="管理页面">
+        <button role="tab" aria-selected="true">任务</button
+        ><button role="tab">定时</button><button role="tab">日志</button
+        ><button role="tab">设置</button>
+      </nav>
+      <p id="notice" role="status"></p>
+      <p id="state"></p>
+      <section id="page" role="tabpanel"></section>
+    </main>
+    <dialog id="editor">
+      <form id="form">
+        <h2 id="title"></h2>
+        <div id="fields"></div>
+        <p id="error" role="alert"></p>
+        <footer>
+          <button type="button" id="cancel" autofocus>取消</button
+          ><button id="submit" class="primary">保存</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="question">
+      <h2 id="prompt"></h2>
+      <p id="detail"></p>
+      <footer>
+        <button id="no" autofocus>取消</button
+        ><button id="yes" class="danger">确认</button>
+      </footer>
+    </dialog>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
