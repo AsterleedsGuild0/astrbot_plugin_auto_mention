@@ -24,7 +24,7 @@
 
 ## 第一次使用
 
-1. **安装插件**：在 AstrBot 插件管理页通过仓库地址安装：`https://github.com/AsterleedsGuild0/astrbot_plugin_auto_mention`。目前是开发版，面向 AstrBot 4.30.5 起的 4.x 和普通 QQ 群（aiocqhttp / OneBot 11 反向 WebSocket，数组消息）。尚未完成真实 QQ 群联调，不支持私聊。
+1. **安装插件**：在 AstrBot 插件管理页通过仓库地址安装：`https://github.com/AsterleedsGuild0/astrbot_plugin_auto_mention`。面向 AstrBot 4.30.5 起的 4.x 和普通 QQ 群（aiocqhttp / OneBot 11 反向 WebSocket，数组消息）。尚未完成真实 QQ 群联调，不支持私聊。
 2. **指定机器人**：由 AstrBot 管理员打开 WebUI，选好机器人和群聊，在「设置」里指定响应账号。同一个群只由一个机器人响应。
 3. **建立名单**：群管理员发送 `/来人 新建 开黑 10001 10002`，把示例号码换成同意接收提醒的群友 QQ 号。任务名只写 `开黑`，不用加「来人」。
 4. **先试试看**：发送 `/来人 预览 开黑`，只看卡片，不会 @ 任何人。确认无误后，群友单独发送 `开黑来人` 就能喊人。
