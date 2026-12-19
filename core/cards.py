@@ -110,12 +110,20 @@ def font_status():
 _fonts = threading.local()
 
 
+@lru_cache(maxsize=1)
+def _font_bytes(path):
+    return Path(path).read_bytes()
+
+
 def _typefaces():
     path = font_path()
     if getattr(_fonts, "path", None) != path:
+        # Windows 上 FreeType 会持续占用路径加载的字体，阻止宿主替换插件。
+        data = _font_bytes(path) if os.name == "nt" else None
         fonts = []
         for size, weight in ((42, 700), (28, 450), (22, 600)):
-            font = ImageFont.truetype(path, size)
+            source = io.BytesIO(data) if data is not None else path
+            font = ImageFont.truetype(source, size)
             if Path(path).name == "NotoSansSC.ttf":
                 font.set_variation_by_axes([weight])
             fonts.append(font)

@@ -1,7 +1,9 @@
 import asyncio
 import io
+import shutil
 import time
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -137,6 +139,15 @@ def test_user_cooldown_and_offline_cleanup(app, monkeypatch):
         for r in app.store.history("100", "200", now + 1)
         if "离线" in r["result"]
     } == {"A", "B"}
+
+
+def test_font_can_be_removed_while_cards_are_cached(tmp_path, monkeypatch):
+    path = tmp_path / "NotoSansSC.ttf"
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "assets" / path.name, path)
+    monkeypatch.setattr(cards, "font_path", lambda: str(path))
+    before = cards.render("开黑", "集合", "预览")
+    path.unlink()
+    assert cards.render("开黑", "集合", "预览") == before
 
 
 def test_card_fallback_and_orientation(monkeypatch):
