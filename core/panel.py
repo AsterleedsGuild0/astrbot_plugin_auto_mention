@@ -13,7 +13,8 @@ async def panel(service, user, data, prefixes):
         service.start_reconcile()
     if op == "directory":
         rows = []
-        for g, group in store.groups().items():
+        groups = store.groups()
+        for g, group in groups.items():
             for bot, scope in group["bots"].items():
                 state = (
                     "状态未知"
@@ -31,7 +32,14 @@ async def panel(service, user, data, prefixes):
                         "state": state,
                     }
                 )
-        rows.sort(key=lambda row: (row["bot"], row["g"]))
+        # 管理页按目录首次出现的顺序列出账号和各自的群。
+        rows.sort(
+            key=lambda row: (
+                groups[row["g"]]["owner"] != row["bot"],
+                row["bot"],
+                row["g"],
+            )
+        )
         return {"rows": rows}
     bot, g = data["bot"], data["g"]
     group = store.get(g)

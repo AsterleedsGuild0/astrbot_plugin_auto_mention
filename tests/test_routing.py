@@ -64,6 +64,22 @@ def test_directory_order_stable_after_edit(router):
     assert groups() == ["10", "11"]
 
 
+def test_directory_prefers_bound_pair(router):
+    from core.panel import panel
+
+    app, client = router
+    client._wsr_api_clients["2"] = object()
+
+    def pairs():
+        directory = asyncio.run(panel(app, "admin", {"op": "directory"}, ["/"]))
+        return [(row["bot"], row["g"]) for row in directory["rows"]]
+
+    assert pairs() == [("1", "10"), ("1", "11"), ("2", "10"), ("2", "11")]
+    data = {"op": "owner", "bot": "2", "g": "11", "revision": app.store.get("11")["revision"]}
+    asyncio.run(panel(app, "admin", data, ["/"]))
+    assert pairs() == [("2", "11"), ("1", "10"), ("1", "11"), ("2", "10")]
+
+
 def test_discovery(router):
     app, client = router
     p = app.platform
