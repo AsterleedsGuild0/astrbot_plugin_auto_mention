@@ -1,10 +1,10 @@
 import asyncio
-import logging
 import sqlite3
 import time
 from pathlib import Path
 
 from aiohttp import ClientError
+from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
 from astrbot.api.web import error_response, json_response, request
@@ -17,7 +17,6 @@ from .core.service import Service
 from .core.store import InvalidGroup, Store
 
 NAME = "astrbot_plugin_auto_mention"
-logger = logging.getLogger(NAME)
 
 
 class MentionFilter(filter.CustomFilter):

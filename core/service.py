@@ -1,15 +1,14 @@
 import asyncio
-import logging
 import math
 import time
 from collections import defaultdict
 from contextlib import nullcontext
 from datetime import datetime
 
+from astrbot.api import logger
+
 from . import cards
 from .store import BEIJING, DAYS, change, remove_member, require, task_by, toggle
-
-log = logging.getLogger(__name__)
 
 
 class Service:
@@ -83,7 +82,7 @@ class Service:
     @staticmethod
     def _report(job):
         if not job.cancelled() and job.exception():
-            log.error("后台任务异常：%s", type(job.exception()).__name__)
+            logger.error("后台任务异常：%s", type(job.exception()).__name__)
 
     def allow(self, key, delay):
         now = time.monotonic()
@@ -396,7 +395,7 @@ class Service:
         try:
             await self.drain(g)
         except Exception as exc:
-            log.exception("群队列处理失败：%s", type(exc).__name__)
+            logger.exception("群队列处理失败：%s", type(exc).__name__)
             self.cancel(g)
         finally:
             self.workers.pop(g, None)

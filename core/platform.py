@@ -1,14 +1,12 @@
 import asyncio
-import logging
 import time
 from collections import defaultdict
 from collections.abc import Mapping
 
 from aiocqhttp.exceptions import ActionFailed, Error
+from astrbot.api import logger
 
 from .store import require
-
-log = logging.getLogger(__name__)
 
 
 async def call(client, uid, action, **kwargs):
@@ -39,7 +37,7 @@ class Platform:
         sockets = getattr(client, "_wsr_api_clients", None)
         if not isinstance(sockets, Mapping):
             if not self.incompatible:
-                log.error(
+                logger.error(
                     "aiocqhttp 不支持枚举反向连接，已暂停相关账号，请检查适配器版本"
                 )
                 self.incompatible = True

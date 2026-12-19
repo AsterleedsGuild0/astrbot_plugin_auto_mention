@@ -1,11 +1,12 @@
 import json
-import logging
 import re
 import sqlite3
 import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
+
+from astrbot.api import logger
 
 BEIJING = timezone(timedelta(hours=8))
 DAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
@@ -315,7 +316,7 @@ class Store:
             except InvalidGroup:
                 if g not in self.invalid:
                     self.invalid.add(g)
-                    logging.getLogger(__name__).error(
+                    logger.error(
                         "群配置损坏，已保留原始数据并隔离，当前共 %d 个",
                         len(self.invalid),
                     )

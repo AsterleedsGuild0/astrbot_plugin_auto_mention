@@ -2,11 +2,9 @@ import importlib
 from pathlib import Path
 
 
-def test_group_filter(tmp_path, monkeypatch):
-    # AstrBot writes its own configuration relative to the process directory.
+def test_group_filter(monkeypatch):
     project = Path(__file__).resolve().parents[1]
     monkeypatch.syspath_prepend(str(project.parent))
-    monkeypatch.chdir(tmp_path)
     plugin = importlib.import_module(project.name + ".main")
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
