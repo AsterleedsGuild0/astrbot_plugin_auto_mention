@@ -14,6 +14,7 @@ FILES = (
     'README.md', 'CHANGELOG.md', 'AGENTS.md', 'docs/PRD.md',
     'docs/manual.jpg', 'docs/scheduled.jpg', 'docs/webui.png',
     'assets/NotoSansSC.ttf', 'assets/OFL.txt',
+    'assets/twemoji.zip', 'assets/Twemoji-LICENSE-GRAPHICS.txt',
     'pages/manage/index.html', 'pages/manage/style.css', 'pages/manage/app.js',
     'pages/manage/planner.js', 'pages/manage/logo.png',
 )

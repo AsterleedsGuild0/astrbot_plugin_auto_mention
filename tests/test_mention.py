@@ -150,6 +150,41 @@ def test_font_can_be_removed_while_cards_are_cached(tmp_path, monkeypatch):
     assert cards.render("开黑", "集合", "预览") == before
 
 
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_color_emoji_on_cards(theme):
+    jpeg = cards.render("⭐开黑", "哦吼吼⭐💢上号！", "预览", theme)
+    with Image.open(io.BytesIO(jpeg)) as im:
+        def yellow(box):
+            return any(
+                r > 210 and g > 155 and b < 120
+                for _, (r, g, b) in im.crop(box).getcolors(2048)
+            )
+
+        assert yellow((56, 104, 100, 146))
+        assert yellow((140, 164, 170, 192))
+        assert any(
+            r > 175 and g < 110 and b < 110
+            for _, (r, g, b) in im.crop((170, 164, 200, 192)).getcolors(1024)
+        )
+
+
+def test_combined_emoji_wrap_as_one():
+    family = "👨‍👩‍👧‍👦"
+    text = "⭐" * 23 + family + "👩🏽‍💻🇨🇳1️⃣❤️"
+    jpeg = cards.render("开黑", text, "预览")
+    with Image.open(io.BytesIO(jpeg)) as im:
+        assert im.height == 160 + 60 + 2 * 43
+        assert any(
+            max(rgb) - min(rgb) > 70
+            for _, rgb in im.crop((56, 207, 86, 235)).getcolors(1024)
+        )
+    from core.twemoji import units
+
+    assert [unit for unit, icon in units(text) if icon] == [
+        *(["⭐"] * 23), family, "👩🏽‍💻", "🇨🇳", "1️⃣", "❤️"
+    ]
+
+
 def test_card_fallback_and_orientation(monkeypatch):
     raw = io.BytesIO()
     exif = Image.Exif()

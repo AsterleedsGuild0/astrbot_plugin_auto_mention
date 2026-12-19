@@ -87,3 +87,5 @@
 [更新日志](CHANGELOG.md) · [设计方案](docs/PRD.md) · [开发约定](AGENTS.md)
 
 插件代码使用 [MIT](LICENSE) 许可。内置 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 字体遵循 [SIL Open Font License 1.1](assets/OFL.txt)。
+
+卡片中的彩色表情使用 [Twemoji 17.0.3](https://github.com/jdecked/twemoji/tree/v17.0.3)（Twitter 及其他贡献者），遵循 [CC BY 4.0](assets/Twemoji-LICENSE-GRAPHICS.txt)。原始 PNG 随插件打包，离线按字号缩放显示，无需安装表情字体。

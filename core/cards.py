@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 import aiohttp
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from . import twemoji
 from .store import require
 
 MAX_BYTES = 5 * 1024 * 1024
@@ -132,6 +133,32 @@ def _typefaces():
     return _fonts.faces
 
 
+def _wrap(text, font):
+    runs = []
+    start = offset = 0
+    x = width = 0
+    for unit, icon in twemoji.units(text):
+        advance = font.size + 2 if icon else font.getlength(unit)
+        wrap = width + advance > 690
+        if (wrap or icon) and start < offset:
+            runs.append((x, text[start:offset], None))
+            start = offset
+        if wrap:
+            yield runs
+            runs = []
+            x = width = 0
+        offset += len(unit)
+        if icon:
+            runs.append((width, None, icon))
+            start = offset
+            x = width + advance
+        width += advance
+    if start < offset:
+        runs.append((x, text[start:offset], None))
+    if runs:
+        yield runs
+
+
 def render(title, body, badge, theme="light", photo=None):
     dark = theme == "dark"
     bg, surface, ink, accent = (
@@ -152,15 +179,7 @@ def render(title, body, badge, theme="light", photo=None):
         for text in paragraph.splitlines():
             if not text.strip():
                 continue
-            line, width = "", 0
-            for char in text:
-                w = font.getlength(char)
-                if width + w > 690:
-                    lines.append((line, font, height))
-                    width, line = 0, ""
-                line += char
-                width += w
-            lines.append((line, font, height))
+            lines.extend((runs, font, height) for runs in _wrap(text, font))
     total = 160 + sum(row[2] for row in lines) + (image.height + 24 if image else 0)
     require(total <= 8000, "内容过长")
     canvas = Image.new("RGB", (820, total), bg)
@@ -170,12 +189,18 @@ def render(title, body, badge, theme="light", photo=None):
     draw.text((82, 66), "AUTO MENTION", font=small, fill=accent, anchor="lm")
     draw.text((760, 66), badge, font=small, fill=accent, anchor="rm")
     y = 104
-    for text, font, height in lines:
+    for runs, font, height in lines:
         if image and font == normal:
             canvas.paste(image, ((820 - image.width) // 2, y), image)
             y += image.height + 24
             image = None
-        draw.text((56, y), text, font=font, fill=ink, anchor="lt")
+        baseline = y - font.getbbox("中", anchor="ls")[1]
+        for x, text, icon in runs:
+            if icon:
+                symbol = twemoji.image(icon, font.size)
+                canvas.paste(symbol, (57 + round(x), y - 1), symbol)
+            else:
+                draw.text((56 + x, baseline), text, font=font, fill=ink, anchor="ls")
         y += height
     out = io.BytesIO()
     canvas.save(out, "JPEG", quality=91)
