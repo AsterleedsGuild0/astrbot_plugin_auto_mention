@@ -18,20 +18,35 @@ OPERATIONS = {
 }
 
 
-def parse(parts, prefixes):
+def parse(parts, prefixes, bot):
     if not isinstance(parts, list) or not parts:
         return
+    mentioned = False
+    for index, part in enumerate(parts):
+        if part["type"] == "text" and not part["data"]["text"].strip():
+            continue
+        if part["type"] == "at" and str(part["data"]["qq"]) == bot:
+            mentioned = True
+            parts = parts[index + 1 :]
+        break
+
     text = "".join(str(p["data"]["text"]) for p in parts if p["type"] == "text").strip()
-    for prefix in sorted(prefixes, key=len, reverse=True):
-        start = prefix + "来人"
-        if text == start or (text.startswith(start) and text[len(start)].isspace()):
-            return "command", text[len(start) :].strip() or "帮助"
+    starts = sorted(prefixes, key=len, reverse=True)
+    if mentioned:
+        starts.append("")
+    for prefix in starts:
+        if not text.startswith(prefix):
+            continue
+        body = text[len(prefix) :].lstrip()
+        if body == "来人" or re.match(r"来人\s", body):
+            return "command", body[2:].strip() or "帮助", parts
     if (
-        len(text) > 2
+        not mentioned
+        and len(text) > 2
         and text.endswith("来人")
         and all(p["type"] == "text" for p in parts)
     ):
-        return "summon", unicodedata.normalize("NFC", text[:-2])
+        return "summon", unicodedata.normalize("NFC", text[:-2]), parts
 
 
 def status(t, enabled):

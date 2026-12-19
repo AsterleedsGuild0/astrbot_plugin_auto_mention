@@ -34,7 +34,7 @@ class MentionFilter(filter.CustomFilter):
         ):
             return False
         prefixes = cfg.get("wake_prefix") or ["/"]
-        parsed = parse(raw.get("message"), prefixes)
+        parsed = parse(raw.get("message"), prefixes, str(event.get_self_id()))
         if not parsed:
             return False
         event.set_extra(NAME, (prefixes, parsed))
@@ -125,8 +125,7 @@ class AutoMention(Star):
             elif raw.get("notice_type") == "group_decrease":
                 await self.service.departed(g, uid)
             return
-        parts = raw["message"]
-        prefixes, (mode, text) = event.get_extra(NAME)
+        prefixes, (mode, text, parts) = event.get_extra(NAME)
         if await self.platform.refresh():
             self.service.start_reconcile()
         try:

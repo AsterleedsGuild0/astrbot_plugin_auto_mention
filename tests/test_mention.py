@@ -76,10 +76,8 @@ def test_prefix_and_normalized_details(app):
         return run(command(app, "100", "200", uid, admin, text, [], ["!"]))
 
     send(f"新建 {name} 1 2")
-    assert parse([{"type": "text", "data": {"text": name + "来人"}}], ["!"]) == (
-        "summon",
-        "Café",
-    )
+    parts = [{"type": "text", "data": {"text": name + "来人"}}]
+    assert parse(parts, ["!"], "100") == ("summon", "Café", parts)
     send(f"定时 {name} 周一,周五 20:00,21:30")
     _, summary = send(f"详情 {name}")
     assert all(x in summary for x in ("周一、周五", "20:00 / 21:30", "定时关闭"))
@@ -193,16 +191,37 @@ def test_queued_task_invalidated(app, action):
     assert not app.platform.sent
 
 
+@pytest.mark.parametrize("message", ["&来人 帮助", "& 来人 帮助", "&   来人 帮助", " 来人 帮助"])
+def test_help_wakeup(app, message):
+    parts = [{"type": "text", "data": {"text": message}}]
+    if message.startswith(" "):
+        parts.insert(0, {"type": "at", "data": {"qq": "100"}})
+    mode, text, args = parse(parts, ["&"], "100")
+    assert mode == "command"
+    _, reply = run(command(app, "100", "200", "1", False, text, args, ["&"]))
+    assert "&来人 列表" in reply
+
+
+def test_mention_wakeup(app):
+    bot = {"type": "at", "data": {"qq": 100}}
+    member = {"type": "at", "data": {"qq": "2"}}
+    create = {"type": "text", "data": {"text": " 来人 新建 开黑 "}}
+    assert not parse([member, create], ["&"], "100")
+    assert not parse([create, bot], ["&"], "100")
+    assert not parse([bot, {"type": "text", "data": {"text": "开黑来人"}}], ["&"], "100")
+    _, text, args = parse([bot, create, member], ["&"], "100")
+    cmd(app, text, parts=args)
+    assert first(app)["ids"] == ["2"]
+
+
 def test_raw_commands_and_permissions(app):
     text = {"type": "text", "data": {"text": " 开黑来人 "}}
-    assert parse([text], ["/"]) == ("summon", "开黑")
+    assert parse([text], ["/"], "100") == ("summon", "开黑", [text])
     for kind in ["reply", "forward", "image", "at"]:
-        assert not parse([text, {"type": kind}], ["/"])
-    assert not parse([{"type": "text", "data": {"text": "开黑来人吗"}}], ["/"])
-    assert parse([{"type": "text", "data": {"text": "!来人 列表"}}], ["!"]) == (
-        "command",
-        "列表",
-    )
+        assert not parse([text, {"type": kind}], ["/"], "100")
+    assert not parse([{"type": "text", "data": {"text": "开黑来人吗"}}], ["/"], "100")
+    parts = [{"type": "text", "data": {"text": "!来人 列表"}}]
+    assert parse(parts, ["!"], "100") == ("command", "列表", parts)
     with pytest.raises(ValueError):
         cmd(app, "新建 开黑 1", admin=False)
     with pytest.raises(ValueError):
