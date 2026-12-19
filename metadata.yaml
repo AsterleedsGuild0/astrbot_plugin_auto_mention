@@ -5,7 +5,7 @@ views:
     title: 自动艾特助手
 short_desc: 发送「开黑来人」召集 QQ 群友，支持任务配图与定时提醒。
 desc: AutoMention 按 Bot 和群维护召集名单，支持群命令、自助退出、召集卡片和内嵌管理页。
-version: v1.0.1
+version: v1.0.2
 author: AsterleedsGuild0
 repo: https://github.com/AsterleedsGuild0/astrbot_plugin_auto_mention
 support_platforms: [aiocqhttp]

@@ -133,13 +133,13 @@ def _typefaces():
     return _fonts.faces
 
 
-def _wrap(text, font):
+def _wrap(text, font, limit=690):
     runs = []
     start = offset = 0
     x = width = 0
     for unit, icon in twemoji.units(text):
         advance = font.size + 2 if icon else font.getlength(unit)
-        wrap = width + advance > 690
+        wrap = width + advance > limit
         if (wrap or icon) and start < offset:
             runs.append((x, text[start:offset], None))
             start = offset
@@ -159,13 +159,79 @@ def _wrap(text, font):
         yield runs
 
 
-def render(title, body, badge, theme="light", photo=None):
-    dark = theme == "dark"
+def _canvas(total, theme, badge, small):
+    require(total <= 8000, "内容过长")
     bg, surface, ink, accent = (
         ("#111b2d", "#1b2b42", "#eef6ff", "#75dbcd")
-        if dark
+        if theme == "dark"
         else ("#e5eff8", "#ffffff", "#16304a", "#097c77")
     )
+    canvas = Image.new("RGB", (820, total), bg)
+    draw = ImageDraw.Draw(canvas)
+    draw.rounded_rectangle((20, 20, 800, total - 20), 32, fill=surface)
+    draw.rounded_rectangle((56, 55, 68, 78), 6, fill=accent)
+    draw.text((82, 66), "AUTO MENTION", font=small, fill=accent, anchor="lm")
+    draw.text((760, 66), badge, font=small, fill=accent, anchor="rm")
+    return canvas, draw, ink, accent, bg
+
+
+def _line(canvas, draw, runs, font, ink, left, y):
+    baseline = y - font.getbbox("中", anchor="ls")[1]
+    for x, text, icon in runs:
+        if icon:
+            symbol = twemoji.image(icon, font.size)
+            canvas.paste(symbol, (left + 1 + round(x), y - 1), symbol)
+        else:
+            draw.text((left + x, baseline), text, font=font, fill=ink, anchor="ls")
+
+
+def _jpeg(canvas):
+    out = io.BytesIO()
+    canvas.save(out, "JPEG", quality=91)
+    return out.getvalue()
+
+
+def _help_card(sections, theme):
+    head, normal, small = _typefaces()
+    layout = []
+    y = 166
+    for heading, rows in sections:
+        layout.append((y, heading, None))
+        y += 56
+        for label, example in rows:
+            for runs in _wrap(example, normal, 490):
+                layout.append((y, label, runs))
+                label = ""
+                y += 42
+        y += 14
+
+    canvas, draw, ink, accent, tint = _canvas(y + 32, theme, "自动艾特助手", small)
+    draw.text((56, 104), "召集指南", font=head, fill=ink, anchor="lt")
+    draw.text((760, 137), "把「开黑」换成任务名", font=small, fill=ink, anchor="rs")
+    for top, label, runs in layout:
+        if runs is None:
+            draw.rounded_rectangle((50, top, 770, top + 42), 10, fill=tint)
+            draw.text((66, top + 21), label, font=small, fill=accent, anchor="lm")
+        else:
+            draw.text((66, top + 13), label, font=small, fill=ink, anchor="lm")
+            _line(canvas, draw, runs, normal, ink, 260, top)
+    return _jpeg(canvas)
+
+
+def help_message(sections, theme):
+    lines = ["召集指南 · 把「开黑」换成任务名"]
+    for heading, rows in sections:
+        lines.append(f"\n【{heading}】")
+        lines.extend(f"{label}：{example}" for label, example in rows)
+    fallback = "\n".join(lines)
+    try:
+        data = _help_card(sections, theme)
+    except (OSError, ValueError):
+        return fallback
+    return [{"type": "image", "data": {"file": "base64://" + encode(data)}}], fallback
+
+
+def render(title, body, badge, theme="light", photo=None):
     head, normal, small = _typefaces()
     image = None
     if photo:
@@ -181,30 +247,16 @@ def render(title, body, badge, theme="light", photo=None):
                 continue
             lines.extend((runs, font, height) for runs in _wrap(text, font))
     total = 160 + sum(row[2] for row in lines) + (image.height + 24 if image else 0)
-    require(total <= 8000, "内容过长")
-    canvas = Image.new("RGB", (820, total), bg)
-    draw = ImageDraw.Draw(canvas)
-    draw.rounded_rectangle((20, 20, 800, total - 20), 32, fill=surface)
-    draw.rounded_rectangle((56, 55, 68, 78), 6, fill=accent)
-    draw.text((82, 66), "AUTO MENTION", font=small, fill=accent, anchor="lm")
-    draw.text((760, 66), badge, font=small, fill=accent, anchor="rm")
+    canvas, draw, ink, _, _ = _canvas(total, theme, badge, small)
     y = 104
     for runs, font, height in lines:
         if image and font == normal:
             canvas.paste(image, ((820 - image.width) // 2, y), image)
             y += image.height + 24
             image = None
-        baseline = y - font.getbbox("中", anchor="ls")[1]
-        for x, text, icon in runs:
-            if icon:
-                symbol = twemoji.image(icon, font.size)
-                canvas.paste(symbol, (57 + round(x), y - 1), symbol)
-            else:
-                draw.text((56 + x, baseline), text, font=font, fill=ink, anchor="ls")
+        _line(canvas, draw, runs, font, ink, 56, y)
         y += height
-    out = io.BytesIO()
-    canvas.save(out, "JPEG", quality=91)
-    return out.getvalue()
+    return _jpeg(canvas)
 
 
 def message(title, body, badge, theme, photo, ids=()):

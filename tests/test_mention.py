@@ -248,6 +248,19 @@ def test_help_wakeup(app, message):
     assert "&来人 列表" in reply
 
 
+def test_help_fallback_preserves_sections_and_permissions(app, monkeypatch):
+    def missing():
+        raise OSError("missing font")
+
+    monkeypatch.setattr(cards, "font_path", missing)
+    member = cmd(app, "帮助", admin=False)
+    assert "查看任务：/来人 列表 [页码]" in member.splitlines()
+    assert "管理命令" not in member
+    admin = run(command(app, "100", "200", "2", True, "帮助", [], ["&"]))
+    assert "添加成员：&来人 加人 开黑 10003" in admin.splitlines()
+    assert "关闭定时：&来人 关闭定时 开黑" in admin.splitlines()
+
+
 def test_mention_wakeup(app):
     bot = {"type": "at", "data": {"qq": 100}}
     member = {"type": "at", "data": {"qq": "2"}}
